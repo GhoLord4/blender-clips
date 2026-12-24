@@ -668,6 +668,109 @@ JArray AraziYaz(ULevel seviye, FVector merkez, float yaricap, JObject araziBilgi
     return liste;
 }
 
+void AraziTara(ULevel seviye, List<(string Ad, FVector Yer)> bolgeler)
+{
+    const float adim = 400f;
+    const int n = 680;
+    var bas = -adim * n / 2;
+    var asfalt = new float[n, n];
+    var kar = new float[n, n];
+    var yesil = new float[n, n];
+    var yuk = new float[n, n];
+    var dolu = new bool[n, n];
+    var bolgeKatman = bolgeler.Select(_ => new Dictionary<string, double>()).ToArray();
+    foreach (var ptr in seviye.Actors)
+    {
+        if (ptr is null || ptr.IsNull || ptr.ResolvedObject?.Class?.Name.Text is not ("LandscapeStreamingProxy" or "Landscape")) continue;
+        if (ptr.Load() is not ALandscapeProxy vekil) continue;
+        var kok = vekil.GetOrDefault<FPackageIndex?>("RootComponent")?.Load<USceneComponent>()?.GetRelativeTransform() ?? FTransform.Identity;
+        foreach (var cp in vekil.LandscapeComponents)
+        {
+            if (cp.Load<ULandscapeComponent>() is not { } parca) continue;
+            try
+            {
+                using var dto = new LandscapeMeshDto(parca, secenek);
+                var lod = dto.LODs[0];
+                foreach (var v in lod.Vertices.Select((x, i) => (P: kok.TransformPosition(x.Position), I: i)))
+                {
+                    var a = (int)((v.P.X - bas) / adim);
+                    var b = (int)((v.P.Y - bas) / adim);
+                    if (a < 0 || b < 0 || a >= n || b >= n) continue;
+                    dolu[a, b] = true;
+                    yuk[a, b] = v.P.Z;
+                    foreach (var k in lod.VertexColors ?? [])
+                    {
+                        var w = k.Colors[v.I].R / 255f;
+                        if (w < 0.05f) continue;
+                        if (k.Name.StartsWith("Asphalt")) asfalt[a, b] = Math.Max(asfalt[a, b], w);
+                        if (k.Name.StartsWith("BiomeC") || k.Name.Contains("Snow")) kar[a, b] = Math.Max(kar[a, b], w);
+                        if (Regex.IsMatch(k.Name, "^Biome[ABD]|Grass")) yesil[a, b] = Math.Max(yesil[a, b], w);
+                        for (var r = 0; r < bolgeler.Count; r++)
+                            if (Math.Abs(v.P.X - bolgeler[r].Yer.X) < 12000 && Math.Abs(v.P.Y - bolgeler[r].Yer.Y) < 12000)
+                                bolgeKatman[r][k.Name] = bolgeKatman[r].GetValueOrDefault(k.Name) + w;
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+    for (var r = 0; r < bolgeler.Count; r++)
+    {
+        var hep = Math.Max(1, bolgeKatman[r].Values.Sum());
+        Not($"KATMAN {bolgeler[r].Ad.Split('|')[0].Trim()}: {string.Join(", ", bolgeKatman[r].OrderByDescending(x => x.Value).Take(6).Select(x => $"{x.Key.Replace("_LayerInfo", "")} %{x.Value * 100 / hep:F0}"))}");
+    }
+    var adaylar = new ConcurrentBag<(float Puan, float X, float Y, float Aci, float Asf, float Kar, float Yes, float Egim)>();
+    Parallel.For(0, 24, aci =>
+    {
+        var t = aci * MathF.PI / 24;
+        var (cx, cy) = (MathF.Cos(t), MathF.Sin(t));
+        for (var i = 30; i < n - 30; i += 3)
+            for (var j = 30; j < n - 30; j += 3)
+            {
+                if (!dolu[i, j] || asfalt[i, j] < 0.5f) continue;
+                float a = 0, kr = 0, ys = 0, eg = 0, once = 0, egSon = 0;
+                var tamam = true;
+                for (var s = -18; s <= 18 && tamam; s++)
+                {
+                    var x = (int)MathF.Round(i + cx * s);
+                    var y = (int)MathF.Round(j + cy * s);
+                    if (!dolu[x, y]) { tamam = false; break; }
+                    a += (asfalt[x, y] > 0.4f ? 2 : 0) + (asfalt[(int)MathF.Round(x - cy), (int)MathF.Round(y + cx)] > 0.4f ? 1 : 0) + (asfalt[(int)MathF.Round(x + cy), (int)MathF.Round(y - cx)] > 0.4f ? 1 : 0);
+                    var e = yuk[x, y] - once;
+                    if (s > -18)
+                    {
+                        eg = Math.Max(eg, Math.Abs(e));
+                        egSon += s > -17 ? 0 : 0;
+                    }
+                    once = yuk[x, y];
+                    foreach (var y2 in new[] { -14, -9, -5, 5, 9, 14 })
+                    {
+                        var px = (int)MathF.Round(x - cy * y2);
+                        var py = (int)MathF.Round(y + cx * y2);
+                        if (px < 0 || py < 0 || px >= n || py >= n) continue;
+                        kr += kar[px, py] / 6;
+                        ys += yesil[px, py] / 6;
+                    }
+                }
+                if (!tamam) continue;
+                a /= 148;
+                kr /= 37;
+                ys /= 37;
+                var puan = a * 3 + ys * 1.5f - kr * 3 - eg / 100f;
+                adaylar.Add((puan, bas + i * adim, bas + j * adim, t * 180 / MathF.PI, a, kr, ys, eg));
+            }
+    });
+    var secilen = new List<(float X, float Y)>();
+    foreach (var c in adaylar.OrderByDescending(x => x.Puan))
+    {
+        if (secilen.Any(s => Math.Abs(s.X - c.X) + Math.Abs(s.Y - c.Y) < 12000)) continue;
+        secilen.Add((c.X, c.Y));
+        var yakin = bolgeler.OrderBy(b => Math.Pow(b.Yer.X - c.X, 2) + Math.Pow(b.Yer.Y - c.Y, 2)).First();
+        Not($"YOL {c.X:F0};{c.Y:F0} açı {c.Aci:F0} puan {c.Puan:F2} asfalt {c.Asf:F2} kar {c.Kar:F2} yeşil {c.Yes:F2} eğim {c.Egim:F0}cm • {yakin.Ad.Split('|')[0].Trim()} {Math.Sqrt(Math.Pow(yakin.Yer.X - c.X, 2) + Math.Pow(yakin.Yer.Y - c.Y, 2)) / 100:F0} m");
+        if (secilen.Count >= 16) break;
+    }
+}
+
 async Task<JObject> HaritaCek()
 {
     var bolgeler = BolgeListesi();
@@ -711,7 +814,10 @@ async Task<JObject> HaritaCek()
     }
     Not($"harita hücresi: {hucreler.Count}");
 
-    if (kesif) Kesfet(bolgeler, merkez, dunyaDosya, seviye, hucreler);
+    if (kesif)
+    {
+        AraziTara(seviye, bolgeler);
+    }
 
     var yakin = new List<UWorld> { dunya };
     foreach (var h in hucreler)
@@ -909,10 +1015,22 @@ async Task<JObject> HaritaCek()
         catch (Exception e) { malzemeJ[x.Key] = new JObject { ["hata"] = e.Message }; }
     });
     Not($"harita malzemesi: {malzemeJ.Count}, doku: {dokular.Count(x => x.Value.Value.Length > 0)}");
-    foreach (var x in malzemeler.Values.Where(m => Regex.IsMatch(m.Name, "leaves|leaf|bush|foliage|_FB_", RegexOptions.IgnoreCase)).Take(9))
+    if (kesif)
     {
-        var j = malzemeJ[x.GetPathName()];
-        Not($"YAPRAK {x.Name} {j["karisim"]} doku={j["doku"]?.ToString(Formatting.None)} renk={string.Join(",", ((JObject?)j["renkler"])?.Properties().Take(14).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(v => ((float)v).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])} açık={string.Join(",", ((JObject?)j["anahtarlar"])?.Properties().Where(p => (bool)p.Value).Select(p => p.Name).Take(14) ?? [])}");
+        var kullanim = kopyalar.Where(k => meshJ[k.Mesh] is not null).GroupBy(k => k.Mesh).ToDictionary(g => g.Key, g => g.Count());
+        foreach (var (yol, adet) in kullanim.OrderByDescending(x => x.Value).Take(90))
+        {
+            var yazi = new List<string>();
+            foreach (var y in meshJ[yol]!["yuvalar"]!)
+            {
+                if (!malzemeJ.TryGetValue((string)y["malzeme"]!, out var j)) { yazi.Add("yok"); continue; }
+                yazi.Add($"{j["ad"]}[{((string?)j["karisim"])?.Replace("BLEND_", "")}] {Path.GetFileName((string?)j["doku"]?["renk"] ?? "-")}");
+            }
+            var nanit = alinan[yol] is UStaticMesh { RenderData.NaniteResources: { } nr } ? nr.NumInputTriangles : 0;
+            Not($"PARCA {adet}x {yol[(yol.LastIndexOf('.') + 1)..]} nanit={nanit} : {string.Join(" | ", yazi.Take(4))}");
+        }
+        foreach (var j in malzemeJ.Values.Where(j => Regex.IsMatch((string?)j["ad"] ?? "", "leaves|leaf|grass|bush", RegexOptions.IgnoreCase)).Take(10))
+            Not($"YAPRAK {j["ad"]} {string.Join(",", ((JObject?)j["renkler"])?.Properties().Where(p => Regex.IsMatch(p.Name, "color|tint|leaf|leaves", RegexOptions.IgnoreCase) && !Regex.IsMatch(p.Name, "snow|ice|emis|flower", RegexOptions.IgnoreCase)).Take(26).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(v => ((float)v).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])}");
     }
     foreach (var x in dokuHata.OrderByDescending(x => x.Value).Take(12)) Not($"doku hatası {x.Value}x {x.Key}");
 
