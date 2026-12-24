@@ -1,0 +1,207 @@
+name: klip
+on:
+  workflow_dispatch:
+    inputs:
+      items:
+        description: "araç, renk veya CarSkin, teker, boost, iz"
+        default: "CarBody_RunwayBook, kirmizi, default, blank, blank"
+      mod:
+        description: "test = örnek kareler, tam = 30 sn video"
+        type: choice
+        options: [test, tam]
+        default: test
+      bolge:
+        description: "harita bölgesi (isim ya da x;y)"
+        default: "Bluebell Bluffs"
+      harita:
+        description: "harita dosyası"
+        default: "Vega_Terrain"
+      muzik_saniye:
+        description: "müzik kaçıncı saniyeden başlasın (MUZIK_URL varsa)"
+        default: "0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: klip
+  cancel-in-progress: false
+
+env:
+  BLENDER: "4.5.11"
+  C4P: 158f746974212528a4db518ffe7e2bbe10b30e83
+  MAKINE: "20"
+  KOD: GHOLORD4
+  ORNEK: "24"
+  KANCA: ${{ secrets.DISCORD_WEBHOOK_URL }}
+
+jobs:
+  hazirla:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      parcalar: ${{ steps.liste.outputs.parcalar }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gizli ayar kontrolü
+        run: |
+          if [ -z "$KANCA" ]; then echo "::error::DISCORD_WEBHOOK_URL gizli ayarı yok"; exit 1; fi
+      - id: liste
+        run: echo "parcalar=$(python3 -c "import json,os;print(json.dumps(list(range(int(os.environ['MAKINE'])))))")" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        id: derlenmis
+        with:
+          path: cek/yayin
+          key: cek-${{ env.C4P }}-${{ hashFiles('cek/*') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/blender
+          key: blender-${{ env.BLENDER }}
+      - name: Çekiciyi derle
+        if: steps.derlenmis.outputs.cache-hit != 'true'
+        env:
+          CUE4PARSE_SKIP_NATIVE: "true"
+        run: |
+          set -o pipefail
+          git init -q c4p
+          git -C c4p fetch -q --depth 1 https://github.com/FabianFG/CUE4Parse "$C4P"
+          git -C c4p checkout -q FETCH_HEAD
+          dotnet publish cek/cek.csproj -c Release -o cek/yayin -v q -nologo 2>&1 | tee derleme.txt
+      - name: Araçları kur
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libxi6 libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 libxrender1 fonts-dejavu-core > /dev/null
+          if [ ! -x ~/blender/blender ]; then
+            mkdir -p ~/blender
+            curl -fsSL "https://download.blender.org/release/Blender${BLENDER%.*}/blender-${BLENDER}-linux-x64.tar.xz" | tar -xJ -C ~/blender --strip-components=1
+          fi
+      - name: Oyundan çek
+        env:
+          ITEMS: ${{ inputs.items }}
+          BOLGE: ${{ inputs.bolge }}
+          HARITA: ${{ inputs.harita }}
+        run: |
+          set -o pipefail
+          timeout 45m dotnet cek/yayin/cek.dll 2>&1 | tee cek.txt
+          rm -rf onbellek
+          du -sh out
+      - name: Sahneyi kur
+        env:
+          CIKTI: render
+        run: |
+          set -o pipefail
+          ~/blender/blender -b --factory-startup --python-exit-code 1 -P klip/klip.py -- kur 2>&1 | grep -v "^Info\|^Fra:" | tee kur.txt
+      - name: Test kareleri
+        if: inputs.mod == 'test'
+        env:
+          CIKTI: render
+          ONIZLEME_DK: "25"
+        run: |
+          set -o pipefail
+          ~/blender/blender -b render/sahne.blend --python-exit-code 1 -P klip/klip.py -- test 2>&1 | grep "sn\]\|Error\|Traceback\|line " | tee test.txt
+          bash klip/post.sh test
+      - name: Testi Discord'a at
+        if: inputs.mod == 'test'
+        env:
+          BASLIK: "Test: ${{ inputs.items }}"
+        run: bash klip/post.sh at_test
+      - name: Sahneyi kilitle
+        if: inputs.mod == 'tam'
+        run: openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KANCA -in render/sahne.blend -out sahne.enc
+      - uses: actions/upload-artifact@v4
+        if: inputs.mod == 'tam'
+        with:
+          name: sahne
+          path: sahne.enc
+          retention-days: 1
+          compression-level: 0
+      - name: Raporu sakla
+        if: inputs.mod == 'tam'
+        run: bash klip/post.sh sakla
+      - uses: actions/upload-artifact@v4
+        if: inputs.mod == 'tam'
+        with:
+          name: rapor
+          path: rapor
+          retention-days: 1
+      - name: Hatayı Discord'a at
+        if: failure()
+        run: bash klip/post.sh hata
+
+  render:
+    needs: hazirla
+    if: inputs.mod == 'tam'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        parca: ${{ fromJSON(needs.hazirla.outputs.parcalar) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/blender
+          key: blender-${{ env.BLENDER }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sahne
+      - name: Render
+        env:
+          PARCA: ${{ matrix.parca }}
+          CIKTI: kareler
+        run: |
+          set -o pipefail
+          mkdir -p kareler
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 libxrender1 > /dev/null
+          if [ ! -x ~/blender/blender ]; then
+            mkdir -p ~/blender
+            curl -fsSL "https://download.blender.org/release/Blender${BLENDER%.*}/blender-${BLENDER}-linux-x64.tar.xz" | tar -xJ -C ~/blender --strip-components=1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KANCA -in sahne.enc -out sahne.blend
+          rm sahne.enc
+          ~/blender/blender -b sahne.blend --python-exit-code 1 -P klip/klip.py -- parca 2>&1 | grep "sn\]\|Error\|Traceback\|line \|Saved" | tee kareler/parca_${PARCA}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kare-${{ matrix.parca }}
+          path: kareler/*
+          retention-days: 1
+          compression-level: 0
+
+  birlestir:
+    needs: [hazirla, render]
+    if: always() && inputs.mod == 'tam' && needs.hazirla.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kare-*
+          path: kareler
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: rapor
+          path: onceki
+      - name: Montaj
+        env:
+          MUZIK_URL: ${{ secrets.MUZIK_URL }}
+          MUZIK_SANIYE: ${{ inputs.muzik_saniye }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          bash klip/post.sh tam
+      - name: Yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASLIK: ${{ inputs.items }}
+        run: bash klip/post.sh at_tam
+      - name: Hatayı Discord'a at
+        if: failure()
+        run: bash klip/post.sh hata
