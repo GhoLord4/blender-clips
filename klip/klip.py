@@ -50,6 +50,13 @@ def bos(ad, kol, ust=None):
     return o
 
 
+def eylem_ac(sahip):
+    if sahip.animation_data is None:
+        sahip.animation_data_create()
+    if sahip.animation_data.action is None:
+        sahip.animation_data.action = bpy.data.actions.new(sahip.name)
+
+
 def cizelge(sahip, yol, degerler, dogrusal=True):
     d = np.asarray(degerler, float)
     if d.ndim == 1:
@@ -59,6 +66,7 @@ def cizelge(sahip, yol, degerler, dogrusal=True):
         tekli = False
     son = d[-1]
     setattr(sahip, yol, float(son[0]) if tekli else [float(x) for x in son])
+    eylem_ac(sahip)
     sahip.keyframe_insert(yol, frame=1)
     eylem = sahip.animation_data.action
     kareler = np.arange(1, len(d) + 1, dtype=float)
@@ -74,6 +82,7 @@ def cizelge(sahip, yol, degerler, dogrusal=True):
 
 
 def gorunur(o, bas, son):
+    eylem_ac(o)
     for kare, gizli in ((1, bas > 1), (bas, False), (son, True)):
         if kare < 1 or kare > kg.KARE + 1:
             continue

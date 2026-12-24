@@ -6,9 +6,9 @@ on:
         description: "araç, renk veya CarSkin, teker, boost, iz"
         default: "CarBody_RunwayBook, kirmizi, default, blank, blank"
       mod:
-        description: "test = örnek kareler, tam = 30 sn video"
+        description: "test = örnek kareler, tam = 30 sn video, kesif = sessiz deneme"
         type: choice
-        options: [test, tam]
+        options: [test, tam, kesif]
         default: test
       bolge:
         description: "harita bölgesi (isim ya da x;y)"
@@ -83,6 +83,7 @@ jobs:
           ITEMS: ${{ inputs.items }}
           BOLGE: ${{ inputs.bolge }}
           HARITA: ${{ inputs.harita }}
+          KESIF: ${{ inputs.mod == 'kesif' && '1' || '' }}
         run: |
           set -o pipefail
           timeout 45m dotnet cek/yayin/cek.dll 2>&1 | tee cek.txt
@@ -128,7 +129,7 @@ jobs:
           path: rapor
           retention-days: 1
       - name: Hatayı Discord'a at
-        if: failure()
+        if: failure() && inputs.mod != 'kesif'
         run: bash klip/post.sh hata
 
   render:

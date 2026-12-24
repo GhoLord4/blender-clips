@@ -63,6 +63,7 @@ var tekerId = Parca(2, "default");
 var haritaAdi = Ortam("HARITA", "Vega_Terrain");
 var bolge = Ortam("BOLGE", "Bluebell Bluffs");
 var yaricap = float.Parse(Ortam("YARICAP", "130"), CultureInfo.InvariantCulture) * 100f;
+var kesif = Ortam("KESIF", "") == "1";
 var enCokMesh = int.Parse(Ortam("EN_COK_MESH", "650"));
 
 var cikti = Path.GetFullPath("out");
@@ -179,9 +180,6 @@ provider.SubmitKeys(anahtarlar);
 provider.LoadVirtualPaths();
 provider.PostMount();
 Not($"arşiv: {provider.MountedVfs.Count} açık, {provider.UnloadedVfs.Count} kapalı");
-
-try { provider.ChangeCulture("tr"); }
-catch (Exception e) { Not("Türkçe metin yüklenemedi: " + e.Message); }
 
 var tumu = provider.Files.Values.Where(f => f.Extension is "uasset" or "umap" or "ufont").ToList();
 Not($"paket sayısı: {tumu.Count}");
@@ -466,6 +464,16 @@ if (renk.StartsWith("CarSkin_", StringComparison.OrdinalIgnoreCase))
     Not($"kaplama: {skin?.Name ?? "bulunamadı"}");
 }
 sahne["arac_malzemeleri"] = aracMalzemeleri;
+if (kesif)
+    foreach (var pr in aracMalzemeleri.Properties())
+    {
+        var v = (JObject)pr.Value;
+        Not($"MALZEME {v["ad"]} {v["karisim"]} doku={v["doku"]?.ToString(Formatting.None)}");
+        Not($"   dokular: {string.Join(" | ", ((JObject?)v["tum_dokular"])?.Properties().Select(x => $"{x.Name}={Path.GetFileName((string)x.Value!)}") ?? [])}");
+        Not($"   renkler: {v["renkler"]?.ToString(Formatting.None)}");
+        Not($"   sayılar: {v["sayilar"]?.ToString(Formatting.None)}");
+        Not($"   anahtarlar: {v["anahtarlar"]?.ToString(Formatting.None)}");
+    }
 
 var yuvaVeri = new JArray();
 foreach (var kok in aracVeri)
@@ -525,6 +533,44 @@ List<(string Ad, FVector Yer)> BolgeListesi()
     return sonuc.GroupBy(x => x.Item1).Select(g => g.First()).ToList();
 }
 
+void Kesfet(List<(string Ad, FVector Yer)> bolgeler, FVector merkez, GameFile dunyaDosya, ULevel seviye, List<UWorldPartitionRuntimeCell> hucreler)
+{
+    foreach (var b in bolgeler) Not($"BOLGE {b.Ad} {b.Yer.X:F0};{b.Yer.Y:F0};{b.Yer.Z:F0}");
+    Not($"DUNYA {dunyaDosya.Path} {dunyaDosya.Size}");
+    foreach (var g in tumu.Where(f => f.Extension == "umap" && f.Path.Contains("Vega", StringComparison.OrdinalIgnoreCase) && !f.Path.Contains("_Generated_")).OrderByDescending(f => f.Size).Take(40)) Not($"UMAP {g.Path} {g.Size}");
+    Not("SEVIYE " + string.Join(", ", seviye.Actors.Where(a => a is { IsNull: false }).Select(a => a!.ResolvedObject?.Class?.Name.Text ?? "?").GroupBy(x => x).OrderByDescending(x => x.Count()).Take(40).Select(x => $"{x.Key}:{x.Count()}")));
+    var grid = new Dictionary<string, int>();
+    var liste = new ConcurrentBag<string>();
+    Parallel.ForEach(hucreler, new ParallelOptions { MaxDegreeOfParallelism = 8 }, h =>
+    {
+        try
+        {
+            var ad = "yok";
+            var kutu = "";
+            var ic = false;
+            if (h.RuntimeCellData?.TryLoad<UWorldPartitionRuntimeCellData>(out var v) == true)
+            {
+                ad = v.GridName.Text;
+                var k = v.ContentBounds;
+                kutu = $"{k.Min.X:F0};{k.Min.Y:F0} {k.Max.X:F0};{k.Max.Y:F0}";
+                ic = k.Min.X <= merkez.X && k.Max.X >= merkez.X && k.Min.Y <= merkez.Y && k.Max.Y >= merkez.Y;
+            }
+            lock (grid) grid[ad] = grid.GetValueOrDefault(ad) + 1;
+            if (h is not UWorldPartitionRuntimeLevelStreamingCell s) return;
+            var yol = s.LevelStreaming?.Load<ULevelStreaming>()?.WorldAsset?.AssetPathName.Text ?? "";
+            if (!yol.Contains('.')) return;
+            yol = yol[..yol.LastIndexOf('.')];
+            if (!provider.TryLoadPackage(yol, out var p) || p is not CUE4Parse.UE4.Assets.AbstractUePackage ap) return;
+            var arazi = ap.NameMap.Any(n => n.Name is "LandscapeStreamingProxy" or "Landscape" or "LandscapeComponent" or "LandscapeMeshProxyActor");
+            if (arazi || ic) liste.Add($"HUCRE {(arazi ? "ARAZI" : "")} {(ic ? "ICINDE" : "")} {ad} {kutu} {yol[(yol.LastIndexOf('/') + 1)..]} export={p.ExportMapLength}");
+        }
+        catch (Exception e) { liste.Add("HATA " + e.Message); }
+    });
+    Not("GRID " + string.Join(", ", grid.Select(x => $"{x.Key}:{x.Value}")));
+    Not($"ARAZI HUCRESI {liste.Count(x => x.Contains("ARAZI"))}");
+    foreach (var x in liste.OrderByDescending(x => x.Contains("ICINDE")).ThenBy(x => x).Take(60)) Not(x);
+}
+
 async Task<JObject> HaritaCek()
 {
     var bolgeler = BolgeListesi();
@@ -541,7 +587,7 @@ async Task<JObject> HaritaCek()
         if (bulunan.Count == 0) Not($"'{bolge}' bulunamadı, ilk bölge kullanılıyor");
         var secilen = bulunan.Count > 0 ? bulunan[0] : bolgeler[0];
         merkez = secilen.Yer;
-        Not($"seçilen bölge: {secilen.Ad}");
+        Not($"seçilen bölge: {secilen.Ad} ({merkez.X:F0};{merkez.Y:F0};{merkez.Z:F0})");
     }
 
     var dunyaDosya = tumu.Where(f => f.Extension == "umap" && f.NameWithoutExtension.Equals(haritaAdi, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.Size).FirstOrDefault()
@@ -567,6 +613,8 @@ async Task<JObject> HaritaCek()
             if (ptr.TryLoad<UWorldPartitionRuntimeCell>(out var h)) hucreler.Add(h);
     }
     Not($"harita hücresi: {hucreler.Count}");
+
+    if (kesif) Kesfet(bolgeler, merkez, dunyaDosya, seviye, hucreler);
 
     var yakin = new List<UWorld> { dunya };
     foreach (var h in hucreler)
@@ -660,6 +708,18 @@ async Task<JObject> HaritaCek()
     }
 
     var bozuk = 0;
+    if (kesif)
+    {
+        var turler = new Dictionary<string, int>();
+        foreach (var w in yakin.Where(x => x != dunya))
+            foreach (var a in w.PersistentLevel.Load<ULevel>()?.Actors ?? [])
+                if (a is { IsNull: false })
+                {
+                    var c = a.ResolvedObject?.Class?.Name.Text ?? "?";
+                    turler[c] = turler.GetValueOrDefault(c) + 1;
+                }
+        Not("OYUNCU TURLERI " + string.Join(", ", turler.OrderByDescending(x => x.Value).Take(60).Select(x => $"{x.Key}:{x.Value}")));
+    }
     foreach (var w in yakin)
     {
         try
