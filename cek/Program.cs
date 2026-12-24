@@ -64,7 +64,7 @@ var aracId = Parca(0, "CarBody_RunwayBook");
 var renk = Parca(1, "default");
 var tekerId = Parca(2, "default");
 var haritaAdi = Ortam("HARITA", "Vega_Terrain");
-var bolge = Ortam("BOLGE", "-42400;-96400");
+var bolge = Ortam("BOLGE", "-113200;12800");
 var yaricap = float.Parse(Ortam("YARICAP", "130"), CultureInfo.InvariantCulture) * 100f;
 var kesif = Ortam("KESIF", "") == "1";
 var enCokMesh = int.Parse(Ortam("EN_COK_MESH", "650"));
@@ -317,7 +317,7 @@ static int StableHash(string s)
 
 var renkRx = new Regex(CMaterialParams2.RegexDiffuse, RegexOptions.IgnoreCase | RegexOptions.Compiled);
 var normalRx = new Regex(CMaterialParams2.RegexNormals, RegexOptions.IgnoreCase | RegexOptions.Compiled);
-var bosDokuRx = new Regex("^(T_BlackUserInterface|T_All_White|T_BaseColor|T_(White|Black|Grey|Gray|Midgrey|FlatGrey|FlatGray|Default)[A-Za-z0-9_]*|Default[A-Za-z0-9_]*|White[A-Za-z0-9_]*|Black[A-Za-z0-9_]*|AD_Swatch[A-Za-z0-9_]*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+var bosDokuRx = new Regex("^(T_BlackUserInterface|T_All_White|T_BaseColor|T_(White|Black|Grey|Gray|Midgrey|FlatGrey|FlatGray|Default)[A-Za-z0-9_]*|Default[A-Za-z0-9_]*|White[A-Za-z0-9_]*|Black[A-Za-z0-9_]*|AD_Swatch[A-Za-z0-9_]*|T.GraffitiSample[A-Za-z0-9_]*|T_Airplane_Broken[A-Za-z0-9_]*|T_MountainBase_Swatch[A-Za-z0-9_]*|T_Blank[A-Za-z0-9_]*|T_Blockout[A-Za-z0-9_]*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 var gercekDokuRx = new Regex("(_D|_BC|_Diffuse|_BaseColor|_Color|_Albedo)([0-9]{0,2}|_[A-Z])$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
 JObject MalzemeYaz(UMaterialInterface m, int boy, bool hepsi)

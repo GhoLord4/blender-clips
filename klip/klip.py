@@ -40,7 +40,7 @@ def render_ayar(gen, yuk, ornek):
     c.use_fast_gi = True
     c.fast_gi_method = "REPLACE"
     c.ao_bounces_render = 1
-    s.world.light_settings.distance = 14
+    s.world.light_settings.distance = 6
     s.world.light_settings.ao_factor = 1.0
     c.use_light_tree = True
     c.pixel_filter_type = "BLACKMAN_HARRIS"

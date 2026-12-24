@@ -59,7 +59,9 @@ def yaprak_malzeme(ad, renk, resim_=None):
     tr = ag.nodes.new("ShaderNodeBsdfTranslucent")
     ag.links.new(c, tr.inputs[0])
     kar = ag.nodes.new("ShaderNodeMixShader")
-    kar.inputs[0].default_value = 0.30
+    kar.inputs[0].default_value = 0.42
+    ag.links.new(c, b.inputs["Emission Color"])
+    b.inputs["Emission Strength"].default_value = 0.30
     ag.links.new(b.outputs[0], kar.inputs[1])
     ag.links.new(tr.outputs[0], kar.inputs[2])
     son = kar.outputs[0]
@@ -111,6 +113,12 @@ def harita_malzeme(yol, bilgi, depo, mesh="", tam=False):
         elif re.search(r"trunk|bark", ad, re.I):
             m, _, b = yeni_malzeme(ad)
             b.inputs["Base Color"].default_value, b.inputs["Roughness"].default_value = (0.16, 0.10, 0.065, 1), 0.9
+            depo[anahtar] = m
+        elif re.search(r"basekit|storefront|warehouse|museum|city|house|wall|roof|trim|spa_|lodge|brick", ad + mesh, re.I) and not re.search(r"generic|blockout|glass", ad + mesh, re.I):
+            m, ag, b = yeni_malzeme(ad)
+            taban = (0.30, 0.115, 0.075) if re.search(r"roof", ad + mesh, re.I) else [(0.62, 0.56, 0.47), (0.55, 0.50, 0.44), (0.42, 0.47, 0.50), (0.60, 0.44, 0.31)][sum(map(ord, ad)) % 4]
+            ag.links.new(carp(ag, taban, gurultu(ag, 0.7, 5), 0.86, 1.08), b.inputs["Base Color"])
+            b.inputs["Roughness"].default_value = 0.85
             depo[anahtar] = m
         else:
             depo[anahtar] = None
@@ -560,14 +568,19 @@ def dekor_agac(yol, zemin, asfalt, agaclar, kol):
         yaz("ek ağaç yok, bölgede ağaç modeli bulunamadı")
         return
     agaclar = sorted(agaclar, key=lambda a: -len(a[0].polygons))[:7]
+    genis = []
+    for ag, m in agaclar:
+        k = np.empty(len(ag.vertices) * 3)
+        ag.vertices.foreach_get("co", k)
+        genis.append(float(np.percentile(np.hypot(*k.reshape(-1, 3)[:, :2].T), 95)) * m.to_scale().x)
     yer = []
     for o in kol.objects:
         if AGAC.search(o.data.name):
             t = o.matrix_world.translation
             yer.append((t.x, t.y))
     eklenen = 0
-    for _ in range(4000):
-        if eklenen >= 60:
+    for _ in range(9000):
+        if eklenen >= 70:
             break
         u = rng.uniform(-100, 100)
         v = (13.5 + 34 * rng.random() ** 1.5) * (1 if rng.random() < 0.5 else -1)
@@ -579,9 +592,12 @@ def dekor_agac(yol, zemin, asfalt, agaclar, kol):
         cev = [(x + dx, y + dy) for dx in (-2, 0, 2) for dy in (-2, 0, 2)]
         if max(float(zemin.oku(zemin.e, a, b)) for a, b in cev) > 0.05 or float(zemin.oku(asfalt, x, y)) > 0.55:
             continue
-        if any((x - a) ** 2 + (y - b) ** 2 < 46 for a, b in yer):
+        if any((x - a) ** 2 + (y - b) ** 2 < 40 + genis[no] ** 2 for a, b in yer):
             continue
-        ag, m = agaclar[int(rng.random() ** 1.4 * len(agaclar))]
+        no = int(rng.random() * len(agaclar))
+        ag, m = agaclar[no]
+        if abs(v) - genis[no] * 1.05 < kg.YOL_EN + 1.0 and abs(u) < 90:
+            continue
         d = m.copy()
         d.translation = (0, 0, 0)
         yon = Matrix.Rotation(rng.uniform(0, 6.283), 4, "Z") @ Matrix.Scale(rng.uniform(0.8, 1.2), 4) @ d

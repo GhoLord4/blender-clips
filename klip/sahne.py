@@ -398,7 +398,7 @@ def perde(P, K, D, ad, kapan, adet=16):
     ileri = Vector(K["hedef"][ref] - K["yer"][ref]).normalized()
     yuk = Vector(K["yukari"][ref])
     sag = ileri.cross(yuk)
-    sure = 26 if kapan else 40
+    sure = 26 if kapan else 30
     for i in range(adet):
         uz = rng.uniform(1.6, 4.2)
         x, y = rng.uniform(-0.55, 0.55) * uz, rng.uniform(-0.75, 0.55) * uz
@@ -408,7 +408,7 @@ def perde(P, K, D, ad, kapan, adet=16):
         if kapan:
             D.koy("duman", p["k1"] - sure + int(rng.integers(0, 9)), sure + 12, (p["k0"], p["k1"]), lambda t, bas=bas, kay=kay: bas + kay * (t - 0.4), lambda t, b=b: b * (0.55 + 1.3 * t), lambda s: min(1, max(0, s * 1.9)) ** 1.5 * 0.92)
         else:
-            D.koy("duman", p["k0"] - 2, sure, (p["k0"], p["k1"]), lambda t, bas=bas, kay=kay: bas + kay * t * 1.6, lambda t, b=b: b * (1.0 + 1.1 * t), lambda s: 0.82 * (1 - s) ** 1.5)
+            D.koy("duman", p["k0"] - 2, sure, (p["k0"], p["k1"]), lambda t, bas=bas, kay=kay: bas + kay * t * 1.6, lambda t, b=b: b * (1.0 + 1.1 * t), lambda s: 0.78 * (1 - s) ** 2.4)
 
 
 def simsek_mesh(tohum):
@@ -547,7 +547,7 @@ def efektler(P, poz, arac, yol, K, yazilar, metin, kam, kol):
     for ad in ("birikim", "gecis", "patinaj"):
         perde(P, K, D, ad, True)
     for ad in ("etiket", "kod", "final"):
-        perde(P, K, D, ad, False, 12)
+        perde(P, K, D, ad, False, 9)
     simsekler(P, poz, arac, yazilar, metin, kam, kol)
     sicak = isikli("kivilcim_sicak", (1.0, 0.40, 0.08), 20)
     beyaz = isikli("kivilcim_beyaz", (1.0, 0.82, 0.62), 16)

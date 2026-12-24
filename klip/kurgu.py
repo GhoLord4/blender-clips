@@ -187,7 +187,7 @@ def yol_sec(zemin, asfalt, yaricap):
         boyuna = zi.mean(2)
         puan = 26 * (1 - a[:, :, orta].mean((1, 2)))
         puan += 9 * np.abs(np.diff(boyuna, 2, axis=1)).mean(1) + 3 * np.abs(np.diff(boyuna, axis=1)).max(1)
-        puan += 5 * zi.std(2).mean(1)
+        puan += 5 * zi.std(2).mean(1) + 0.9 * np.ptp(boyuna, axis=1)
         puan += 34 * e[:, :, ic].mean((1, 2)) + 12 * e[:, :, orta].mean((1, 2))
         puan -= 14 * np.minimum(0.3, e[:, :, ~orta].mean((1, 2)))
         k = int(np.argmin(puan))
@@ -356,6 +356,12 @@ def kamera(P, poz, A, yol, zemin, yazilar):
             c, n = np.cos(poz["yon"][r_]), np.sin(poz["yon"][r_])
             return np.stack([poz["x"][r_] + c * d[:, 0] - n * d[:, 1], poz["y"][r_] + n * d[:, 0] + c * d[:, 1], poz["z"][r_] + d[:, 2]], 1)
 
+        def yere_bas(q, d):
+            u_, v_ = yol.yerel(q[:, 0], q[:, 1])
+            ic = np.clip((YOL_EN + 4 - np.abs(v_)) / 4, 0, 1)
+            q[:, 2] = q[:, 2] * (1 - ic) + (yol.z(u_) + d[:, 2]) * ic
+            return q
+
         def yolda(d):
             x, y = yol.dunya(d[:, 0], d[:, 1])
             return np.stack([x, y, yol.z(d[:, 0]) + d[:, 2]], 1)
@@ -377,7 +383,7 @@ def kamera(P, poz, A, yol, zemin, yazilar):
                 sx, sy = -n * kay[:, 0] + c * kay[:, 1], c * kay[:, 0] + n * kay[:, 1]
                 cik[k] = np.stack([y["x"] + sx, y["y"] + sy, y["z"] + kay[:, 2]], 1)
         else:
-            yer[k], hedef[k] = aracta(a, ref), aracta(b, ref)
+            yer[k], hedef[k] = yere_bas(aracta(a, ref), a), aracta(b, ref)
         mm[k] = karis(*kam["mm"], e)
         f[k] = p["f"]
         guc[k] = p["sarsinti"]

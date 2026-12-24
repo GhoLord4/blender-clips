@@ -15,7 +15,7 @@ on:
         default: "R8"
       bolge:
         description: "harita bölgesi (isim ya da x;y)"
-        default: "-42400;-96400"
+        default: "-113200;12800"
       harita:
         description: "harita dosyası"
         default: "Vega_Terrain"
