@@ -769,6 +769,20 @@ def kisi_isik(kol, x, y, yakin):
     return beyaz + dolgu + arka
 
 
+def araba_isik(kol, nesneler, x, y, renk):
+    grup = [
+        alan((x * 0.72, y - 3.4, 3.5), (x, y, 0.75), (3.8, 1.1), renk, 260, kol),
+        alan((x * 1.45, y - 2.6, 1.7), (x, y, 0.7), (0.5, 2.2), renk, 90, kol),
+        alan((x * 0.9, y + 0.4, 3.9), (x, y, 0.8), (3.2, 0.5), (1.0, 1.0, 1.0), 120, kol),
+    ]
+    alici = bpy.data.collections.new("araba_alan")
+    for o in nesneler:
+        alici.objects.link(o)
+    for o in grup:
+        o.light_linking.receiver_collection = alici
+    return grup
+
+
 def farlar(kol, arabalar):
     yeni = []
     for p, (x, y, yon) in arabalar:
@@ -842,19 +856,20 @@ def olc(satir):
     return p, ort, tablo
 
 
-def ciz(ad, gen, yuk, ornek, pus, satir, anahtar, hedef):
+def ciz(ad, gen, yuk, ornek, pus, satir, isiklar_, genel):
     s = bpy.context.scene
     r, c, v = s.render, s.cycles, s.view_settings
     r.resolution_x, r.resolution_y, v.exposure = gen, yuk, 0.0
     for tur in range(3):
         p, ort, tablo = olc(satir)
-        yaz(f"{ad} ölçüm {tur}: genel {p.mean():.3f}, patlayan %{100 * (p > 0.97).mean():.1f}, karanlık %{100 * (p < 0.03).mean():.0f}, " + " ".join(f"{k}:{x:.3f}" for k, x in ort.items()) + f", pozlama {v.exposure:+.2f}, ana ışık {anahtar[0].data.energy:.0f}")
+        yaz(f"{ad} ölçüm {tur}: genel {p.mean():.3f}, patlayan %{100 * (p > 0.97).mean():.1f}, karanlık %{100 * (p < 0.03).mean():.0f}, " + " ".join(f"{k}:{x:.3f}" for k, x in ort.items()) + f", pozlama {v.exposure:+.2f}, ışıklar " + " ".join(f"{k}:{g[0].data.energy:.0f}" for k, (g, _) in isiklar_.items()))
         if tur == 2:
             break
-        v.exposure = float(np.clip(v.exposure + math.log2(hedef[0] / max(0.02, float(p.mean()))) * 1.2, -1.2, 1.2))
-        kat = float(np.clip((hedef[1] / max(0.03, ort["K"])) ** 1.7 / 2 ** (v.exposure if tur == 0 else 0), 0.35, 4.0))
-        for o in anahtar:
-            o.data.energy *= kat
+        v.exposure = float(np.clip(v.exposure + math.log2(genel / max(0.02, float(p.mean()))) * 0.7, -0.8, 0.8))
+        for k, (grup, hedef) in isiklar_.items():
+            kat = float(np.clip((hedef / max(0.03, ort[k])) ** 1.6, 0.35, 5.0))
+            for o in grup:
+                o.data.energy *= kat
     yaz("\n" + tablo)
     if PLAN:
         return
@@ -948,6 +963,9 @@ def ana():
         for o in anahtar:
             o.light_linking.receiver_collection = hedefler
         lamba = farlar(kol, ((mac, q["mac"]), (san, q["san"]))) + anahtar
+        s_isik, m_isik = araba_isik(kol, san, *q["san"][:2], (0.72, 0.88, 1.0)), araba_isik(kol, mac, *q["mac"][:2], (1.0, 0.80, 0.93))
+        lamba += s_isik + m_isik
+        hedef = (0.22, 0.35, 0.31, 0.25) if ad == "banner" else (0.25, 0.37, 0.25, 0.20)
         s.render.resolution_x, s.render.resolution_y = q["boyut"]
         x, y = q["insan"][:2]
         if ad == "banner":
@@ -962,7 +980,7 @@ def ana():
         satir, metin = plan(k, harf, 150 if ad == "banner" else 96)
         if PLAN:
             yaz(f"{ad} yerleşim\n{metin}")
-        ciz(ad, *q["boyut"], ORNEK, pus, satir, anahtar, (0.20, 0.34) if ad == "banner" else (0.235, 0.36))
+        ciz(ad, *q["boyut"], ORNEK, pus, satir, {"K": (anahtar, hedef[1]), "S": (s_isik, hedef[2]), "M": (m_isik, hedef[3])}, hedef[0])
     with open(os.path.join(CIKTI, "klip_profil.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(notlar))
 
