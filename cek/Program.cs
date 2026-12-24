@@ -31,6 +31,7 @@ using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion;
+using CUE4Parse_Conversion.Animations;
 using CUE4Parse_Conversion.Dto;
 using CUE4Parse_Conversion.Exporters;
 using CUE4Parse_Conversion.Options;
@@ -419,7 +420,8 @@ var sahne = new JObject { ["arac"] = aracId, ["renk"] = renk, ["teker"] = tekerI
 
 if (Ortam("SAHNE", "").Length > 0)
 {
-    SahneKesif(Ortam("SAHNE", "").Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList());
+    List<string> Liste(string ad) => Ortam(ad, "").Split([';', ',', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+    await SahneCek(Liste("SAHNE"), Liste("POZLAR"), Liste("YOLDAS_POZ"), Liste("ESYALAR"), Liste("KAPLAMALAR"));
     Bitir(sahne);
     return 0;
 }
@@ -565,39 +567,207 @@ JArray Soketler(UObject mesh)
     return dizi;
 }
 
-void SahneKesif(List<string> kimlikler)
+async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yoldasPoz, List<string> esyalar, List<string> kaplamalar)
 {
+    var malzemeler = new JObject();
+    var yazilacak = new List<(ExporterBase Yazici, Action<string> Koy)>();
+    var dizin = new Dictionary<string, GameFile>(StringComparer.OrdinalIgnoreCase);
+    foreach (var f in tumu.Where(f => f.Extension == "uasset")) dizin.TryAdd(f.NameWithoutExtension, f);
+
+    void MalzemeAl(UObject m, int boy)
+    {
+        IEnumerable<FPackageIndex?> ptrler = m switch
+        {
+            UStaticMesh s => s.StaticMaterials.Select(x => x.MaterialInterface),
+            USkinnedAsset k => k.SkeletalMaterials.Select(x => x.MaterialInterface),
+            _ => []
+        };
+        foreach (var ptr in ptrler)
+            if (ptr is { IsNull: false } && ptr.TryLoad<UMaterialInterface>(out var x) && malzemeler[Ana(x).GetPathName()] is null)
+                malzemeler[Ana(x).GetPathName()] = MalzemeYaz(Ana(x), boy, true);
+    }
+
+    JArray Iskelet(FReferenceSkeleton r)
+    {
+        var d = new JArray();
+        for (var i = 0; i < r.FinalRefBoneInfo.Length; i++)
+        {
+            var t = r.FinalRefBonePose[i];
+            d.Add(new JArray(r.FinalRefBoneInfo[i].Name.Text, r.FinalRefBoneInfo[i].ParentIndex, t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W, t.Translation.X, t.Translation.Y, t.Translation.Z, t.Scale3D.X, t.Scale3D.Y, t.Scale3D.Z));
+        }
+        return d;
+    }
+
+    JObject Parca(UObject m, int boy)
+    {
+        var o = new JObject { ["ad"] = m.Name, ["yuvalar"] = Yuvalar(m) };
+        if (m is USkeletalMesh sk)
+        {
+            o["iskelet"] = Iskelet(sk.ReferenceSkeleton);
+            o["soketler"] = Soketler(m);
+        }
+        MalzemeAl(m, boy);
+        yazilacak.Add((Yazici(m)!, d => o["dosya"] = d));
+        return o;
+    }
+
+    JObject PozAl(string ad, USkeletalMesh hedef, float an)
+    {
+        if (!dizin.TryGetValue(ad, out var f)) throw new Exception("dosya yok");
+        var seq = Yukle(f.PathWithoutExtension).OfType<UAnimSequence>().FirstOrDefault() ?? throw new Exception("hareket değil");
+        var iskelet = seq.Skeleton!.Load<USkeleton>()!;
+        var c = iskelet.ConvertAnims(seq).Sequences[0];
+        c.RetargetTracks(hedef.ReferenceSkeleton);
+        var kare = MathF.Min(c.NumFrames - 1, c.NumFrames * an);
+        var r = iskelet.ReferenceSkeleton;
+        var o = new JObject();
+        for (var i = 0; i < r.FinalRefBoneInfo.Length && i < c.Tracks.Count; i++)
+        {
+            if (!c.Tracks[i].HasKeys()) continue;
+            var b = r.FinalRefBonePose[i];
+            if (hedef.ReferenceSkeleton.FinalNameToIndexMap.TryGetValue(r.FinalRefBoneInfo[i].Name.Text, out var h)) b = hedef.ReferenceSkeleton.FinalRefBonePose[h];
+            var (q, t, s) = (b.Rotation, b.Translation, b.Scale3D);
+            c.Tracks[i].GetBoneTransform(kare, c.NumFrames, ref q, ref t, ref s);
+            o[r.FinalRefBoneInfo[i].Name.Text] = new JArray(q.X, q.Y, q.Z, q.W, t.X, t.Y, t.Z, s.X, s.Y, s.Z);
+        }
+        o["_kare"] = c.NumFrames;
+        o["_ek"] = c.IsAdditive;
+        return o;
+    }
+
+    void PozOzet(string ad, JObject poz, USkeletalMesh hedef, string[] kemikler)
+    {
+        var r = hedef.ReferenceSkeleton;
+        var dunya = new FTransform[r.FinalRefBoneInfo.Length];
+        for (var i = 0; i < dunya.Length; i++)
+        {
+            var t = r.FinalRefBonePose[i];
+            if (poz[r.FinalRefBoneInfo[i].Name.Text] is JArray a)
+                t = new FTransform(new FQuat((float)a[0], (float)a[1], (float)a[2], (float)a[3]), new FVector((float)a[4], (float)a[5], (float)a[6]), new FVector((float)a[7], (float)a[8], (float)a[9]));
+            dunya[i] = r.FinalRefBoneInfo[i].ParentIndex >= 0 ? t * dunya[r.FinalRefBoneInfo[i].ParentIndex] : t;
+        }
+        Not($"POZ {ad} kare={poz["_kare"]} ek={poz["_ek"]} " + string.Join(" ", kemikler.Select(k => r.FinalNameToIndexMap.TryGetValue(k, out var i) ? $"{k}:{dunya[i].Translation.X:F0},{dunya[i].Translation.Y:F0},{dunya[i].Translation.Z:F0}" : $"{k}:-")));
+    }
+
+    var arabalar = new JArray();
+    sahne["arabalar"] = arabalar;
     foreach (var id in kimlikler)
     {
-        var (mesh, malzeme, veri) = Tara(id, 4);
-        Not($"### {id}: {mesh.Count} model, {malzeme.Count} malzeme, {veri.Count} veri");
-        foreach (var f in tumu.Where(f => f.NameWithoutExtension.Equals(id, StringComparison.OrdinalIgnoreCase)).Take(4)) Not($"  tanım {f.Path}");
-        foreach (var m in mesh.Take(26))
+        try
         {
-            var kemik = m is USkeletalMesh sk ? sk.ReferenceSkeleton.FinalRefBoneInfo.Length : 0;
-            Not($"  model {m.ExportType} {m.GetPathName()[..Math.Min(150, m.GetPathName().Length)]} {Boyut(m) / 1024}KB kemik={kemik}");
-            foreach (var y in Yuvalar(m)) Not($"     yuva {y["yuva"]} = {y["ad"]}");
-            if (id.StartsWith("CarBody") || id.StartsWith("Pickaxe"))
-                foreach (var s in Soketler(m).Where(s => Regex.IsMatch((string)s["ad"]!, "wheel|hand|attach|grip", RegexOptions.IgnoreCase)).Take(12)) Not("     soket " + s.ToString(Formatting.None));
+            if (!dizin.TryGetValue(id, out var tanim)) throw new Exception("tanım yok");
+            var kod = id[(id.IndexOf('_') + 1)..];
+            if (id.StartsWith("Character_", StringComparison.OrdinalIgnoreCase))
+            {
+                var metin = Yaz(Yukle(tanim.PathWithoutExtension));
+                var b = metin.IndexOf("\"BaseCharacterParts\"", StringComparison.Ordinal);
+                var parcaAd = b < 0 ? [] : Regex.Matches(metin[b..metin.IndexOf(']', b)], "/([A-Za-z0-9_]+)\\.").Select(m => m.Groups[1].Value).Distinct().ToList();
+                Not($"{id}: parçalar {string.Join(", ", parcaAd)}");
+                var parcalar = new JArray();
+                USkeletalMesh? govde = null;
+                foreach (var ad in parcaAd)
+                {
+                    if (!dizin.TryGetValue(ad, out var cp)) continue;
+                    var cpMetin = Yaz(Yukle(cp.PathWithoutExtension));
+                    var mm = Regex.Match(cpMetin, "\"SkeletalMesh\":\\s*\\{\"AssetPathName\":\"([^\"]+)\"");
+                    if (!mm.Success || !provider.TryLoadPackageObject<USkeletalMesh>(mm.Groups[1].Value, out var sk))
+                    {
+                        Not($"  {ad}: model okunamadı");
+                        continue;
+                    }
+                    Not($"  {ad}: {sk.Name} kemik {sk.ReferenceSkeleton.FinalRefBoneInfo.Length} değişen malzeme {Regex.Matches(cpMetin, "MaterialOverrideIndex").Count}");
+                    parcalar.Add(Parca(sk, 2048));
+                    if (govde is null || ad.Contains("Body")) govde = sk;
+                }
+                var p = new JObject();
+                foreach (var ad in pozlar)
+                    foreach (var an in new[] { 0.1f, 0.5f })
+                        try
+                        {
+                            var poz = PozAl(ad, govde!, an);
+                            p[$"{ad}@{an.ToString(CultureInfo.InvariantCulture)}"] = poz;
+                            PozOzet($"{ad}@{an.ToString(CultureInfo.InvariantCulture)}", poz, govde!, ["pelvis", "spine_03", "spine_05", "neck_01", "head", "upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r", "weapon_r", "thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r"]);
+                        }
+                        catch (Exception e) { Not($"POZ {ad}: {e.Message}"); }
+                sahne["karakter"] = new JObject { ["parcalar"] = parcalar, ["pozlar"] = p };
+            }
+            else if (id.StartsWith("CarBody_", StringComparison.OrdinalIgnoreCase))
+            {
+                var (mesh, _, _) = Tara(id, 2);
+                var g = mesh.Where(x => x is USkeletalMesh && !tekerRx.IsMatch(x.Name) && x.Name.Contains(kod, StringComparison.OrdinalIgnoreCase)).OrderByDescending(Boyut).First();
+                var t = mesh.Where(x => tekerRx.IsMatch(x.Name) && !copRx.IsMatch(x.Name)).OrderByDescending(x => x.Name.Contains(kod, StringComparison.OrdinalIgnoreCase)).ThenByDescending(Boyut).First();
+                arabalar.Add(new JObject { ["kimlik"] = id, ["govde"] = Parca(g, 2048), ["teker_model"] = Parca(t, 2048) });
+                Not($"{id}: {g.Name} + {t.Name}");
+            }
+            else
+            {
+                var (mesh, _, _) = Tara(id, 2);
+                var ana = mesh.OfType<USkeletalMesh>().Where(x => !Regex.IsMatch(x.Name, "Invis|Emote|SK_Pick$")).OrderByDescending(x => Regex.IsMatch(x.Name, Regex.Replace(kod, "^ID_\\d+_", "").Replace("Walker", ".?Walker"), RegexOptions.IgnoreCase)).ThenByDescending(Boyut).First();
+                var o = Parca(ana, 2048);
+                Not($"{id}: {ana.Name} kemik {ana.ReferenceSkeleton.FinalRefBoneInfo.Length} {string.Join(" ", ana.ReferenceSkeleton.FinalRefBoneInfo.Take(70).Select(x => x.Name.Text))}");
+                if (id.StartsWith("Companion_", StringComparison.OrdinalIgnoreCase))
+                {
+                    Not("YOLDAS HAREKET " + string.Join(" ", dizin.Keys.Where(k => k.Contains(kod, StringComparison.OrdinalIgnoreCase)).OrderBy(k => k.Length).Take(90)));
+                    var p = new JObject();
+                    var kemik = ana.ReferenceSkeleton.FinalRefBoneInfo.Select(x => x.Name.Text).Where(x => Regex.IsMatch(x, "^(pelvis|spine|neck|head|tail)|(upperarm|lowerarm|hand|thigh|calf|foot|ball)_[lr]$", RegexOptions.IgnoreCase)).Take(34).ToArray();
+                    foreach (var ad in yoldasPoz)
+                        try
+                        {
+                            var poz = PozAl(ad, ana, 0.4f);
+                            p[ad] = poz;
+                            PozOzet(ad, poz, ana, kemik);
+                        }
+                        catch (Exception e) { Not($"POZ {ad}: {e.Message}"); }
+                    o["pozlar"] = p;
+                    sahne["yoldas"] = o;
+                }
+                else sahne["kazma"] = o;
+            }
         }
-        foreach (var v in veri.Take(3))
-        {
-            var t = v.ToString(Formatting.None);
-            Not($"  veri {t.Length}: {string.Join(" ", refRx.Matches(t).Select(m => m.Groups[1].Value[(m.Groups[1].Value.LastIndexOf('/') + 1)..]).Distinct().Take(26))}");
-        }
+        catch (Exception e) { Not($"{id}: ALINAMADI {e.Message}"); }
+        GC.Collect();
     }
-    void Listele(string baslik, string icinde, string desen, int adet)
+
+    var esyaJ = new JObject();
+    foreach (var ad in esyalar)
     {
-        var rx = new Regex(desen, RegexOptions.IgnoreCase);
-        var l = tumu.Where(f => f.Extension == "uasset" && f.Path.Contains(icinde, StringComparison.OrdinalIgnoreCase) && rx.IsMatch(f.NameWithoutExtension)).Select(f => f.NameWithoutExtension).Distinct().OrderBy(x => x.Length).ThenBy(x => x).ToList();
-        Not($"LISTE {baslik} {l.Count}: {string.Join(" ", l.Take(adet))}");
+        if (!dizin.TryGetValue(ad, out var f) || Yukle(f.PathWithoutExtension).OfType<UStaticMesh>().FirstOrDefault() is not { } sm) { Not($"ESYA {ad} yok"); continue; }
+        var o = new JObject { ["ad"] = sm.Name, ["yuvalar"] = Yuvalar(sm) };
+        foreach (var ptr in sm.StaticMaterials)
+            if (ptr.MaterialInterface is { IsNull: false } mi && mi.TryLoad<UMaterialInterface>(out var x) && malzemeler[Ana(x).GetPathName()] is null)
+                malzemeler[Ana(x).GetPathName()] = MalzemeYaz(Ana(x), 1024, false);
+        yazilacak.Add((Yazici(sm)!, d => o["dosya"] = d));
+        esyaJ[ad] = o;
+        var k = sm.RenderData?.Bounds;
+        Not($"ESYA {ad} boy {k?.BoxExtent.X * 2:F0}x{k?.BoxExtent.Y * 2:F0}x{k?.BoxExtent.Z * 2:F0} orta {k?.Origin.X:F0},{k?.Origin.Y:F0},{k?.Origin.Z:F0} : {string.Join(" | ", o["yuvalar"]!.Take(4).Select(y => $"{y["ad"]}={Path.GetFileName((string?)malzemeler[(string)y["malzeme"]!]?["doku"]?["renk"] ?? "-")}{(malzemeler[(string)y["malzeme"]!]?["doku"]?["isik"] is null ? "" : "+ışık")}"))}");
     }
-    Listele("otur", "Anim", "(sit|lean|throne|lounge|chill|perch).*(CMM|_M$|_Male|MaleM|M_)|CMM.*(sit|lean|throne|lounge|perch)", 150);
-    Listele("dur", "Anim", "(FrontEnd|Frontend|Lobby|Locker).*(idle|pose)|(arms?cross|crossed|bossup|villain|shoulder).*", 150);
-    Listele("kazma", "Anim", "(pickaxe|harvest).*(idle|pose|relax)", 60);
-    Listele("yoldas", "Companion", "(sit|idle|stand|pose)", 80);
-    Listele("esya", "Environment", "^SM_.*(NeonCity|Garage|Mechanic|TireStack|Tires|JerryCan|TrafficCone|Speaker|Arcade|NeonSign|Workbench|CarLift)", 170);
-    Listele("doku", "Environment", "^T_.*(Concrete|Asphalt|WetFloor|Tunnel|Metal_Panel).*_D$", 90);
+    sahne["esyalar"] = esyaJ;
+
+    var kapJ = new JObject();
+    foreach (var ad in kaplamalar)
+    {
+        var o = new JObject();
+        foreach (var (ek, tur) in new[] { ("_D", "renk"), ("_N", "normal"), ("_S", "paket"), ("_M", "maske") })
+            if (dizin.TryGetValue(ad + ek, out var f) && Yukle(f.PathWithoutExtension).OfType<UTexture2D>().FirstOrDefault() is { } t && DokuYaz(t, 2048, false) is { } d) o[tur] = d;
+        kapJ[ad] = o;
+        Not($"KAPLAMA {ad}: {o.ToString(Formatting.None)}");
+    }
+    sahne["kaplamalar"] = kapJ;
+
+    var dosyalar = await DisaAktar(yazilacak.Select(x => x.Yazici), "sahne");
+    foreach (var (yazici, koy) in yazilacak)
+        if (dosyalar.TryGetValue(yazici.ObjectPath, out var d)) koy(d);
+        else Not($"yazılamadı: {yazici.ObjectPath}");
+    sahne["malzemeler"] = malzemeler;
+    foreach (var v in malzemeler.Properties().Select(x => (JObject)x.Value).Where(v => v["tum_dokular"] is not null))
+    {
+        if (!Regex.IsMatch((string?)v["ad"] ?? "", "Techno|Shadow|Star_Walker|Macht|SandTote")) continue;
+        Not($"MALZEME {v["ad"]} {v["karisim"]} {v["golge"]}");
+        Not($"   dokular: {string.Join(" | ", ((JObject?)v["tum_dokular"])?.Properties().Select(x => $"{x.Name}={Path.GetFileName((string)x.Value!)}") ?? [])}");
+        Not($"   renkler: {string.Join(" ", ((JObject?)v["renkler"])?.Properties().Take(46).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(q => ((float)q).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])}");
+        Not($"   sayılar: {string.Join(" ", ((JObject?)v["sayilar"])?.Properties().Take(60).Select(p => $"{p.Name}={((float)p.Value).ToString("F2", CultureInfo.InvariantCulture)}") ?? [])}");
+        Not($"   açık: {string.Join(" ", ((JObject?)v["anahtarlar"])?.Properties().Where(p => (bool)p.Value).Take(40).Select(p => p.Name) ?? [])}");
+    }
 }
 
 string Sade(string s) => new string(s.ToLowerInvariant().Normalize(NormalizationForm.FormD).Where(char.IsLetterOrDigit).ToArray()).Replace('ı', 'i');

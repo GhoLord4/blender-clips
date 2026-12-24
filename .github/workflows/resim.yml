@@ -74,6 +74,10 @@ jobs:
           ITEMS: ${{ inputs.items }}
           RESIM: "1"
           SAHNE: ${{ inputs.sahne }}
+          POZLAR: Idle_StandingLeaning_A_CMM Idle_StandingLeaning_B_CMM FrontEnd_PickAxe_Idle_M FrontEnd_PickAxe_Idle OysterKockM_Idle_Shoulder Emote_FaithPerch_CMM Emote_SandalSite_CMM IdleSit_MM_01_Anim IdleSit_MM_02_Anim ChairSit_CMM_Anim MimicGlean_M_Lobby_Idle RadarDigit_M_LobbyIdle ZenithPair_M_LobbyIdle AsideDepot_M_LobbyIdle TearErrand_M_LobbyIdle WitchValve_M_LobbyIdle_
+          YOLDAS_POZ: PA_COR_Idle PA_COR_Stand_Pose PA_COR_Bored_Pose EggBawk_COR_Sit_Lp EggBawk_COR_Idle HoneySting_Idle_Lp SniffRust_Pose_Sit DoveSlide_Pose_Sit FinFlake_COR_Idle_Lp
+          ESYALAR: SM_SpeakersStack_Stage SM_SB_SpeakerTower SM_SB_Speaker_Large SM_Outdoor_DJSpeaker_A SM_DJ_Speaker_01 SM_Garage_TireRack_A SM_Garage_TirePile_A SM_Garage_TirePile_C SM_Garage_Cabinet_A SM_Garage_Toolbox_A SM_Garage_Shelves_A SM_Garage_EngineLift_A SM_Garage_TireChanger_A SM_NeonCity_Bollard_A SM_NeonCity_ACCluster_D SM_NeonCity_Terminals_A SM_NeonCity_UCM_Sign SM_NeonCity_Lanterns_B SM_DeepInk_ArcadeSign_A SM_CrateBarrel_Barrel_Oil_Exploding_A
+          KAPLAMALAR: T_PolishedConcrete_DarkGrey T_Neo_SmoothConcrete_Dark T_Bunker_Concrete_Wall_A T_Bunker_Concrete_Ceiling_A T_Racetrack_Asphalt T_Kurai_Wall_Metal_Panel_A_A T_Clean_Concrete
           DOTNET_GCConserveMemory: "8"
         run: |
           set -o pipefail
