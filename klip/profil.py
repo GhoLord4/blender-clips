@@ -985,5 +985,64 @@ def ana():
         f.write("\n".join(notlar))
 
 
+def doku_ozet(dosya, n=12):
+    im = resim(dosya, True)
+    if not im:
+        return None
+    w, h = im.size
+    v = np.empty(w * h * 4, dtype=np.float32)
+    im.pixels.foreach_get(v)
+    return v.reshape(h, w, 4)
+
+
+def tani():
+    temizle()
+    with open(os.path.join(KOK, "sahne.json"), encoding="utf-8") as f:
+        veri = json.load(f)
+    kol = koleksiyon("tani")
+    for ad, p in [(x["ad"], x) for x in veri["karakter"]["parcalar"]] + [("yoldas", veri["yoldas"]), ("kazma", veri["kazma"])]:
+        for o in model_al(p, kol):
+            g = o.data
+            uv = g.uv_layers[0].data if len(g.uv_layers) else None
+            renk = None
+            if len(g.color_attributes):
+                ca = g.color_attributes[0]
+                q = np.empty(len(ca.data) * 4)
+                ca.data.foreach_get("color", q)
+                renk = (ca.domain, q.reshape(-1, 4))
+            gruplar = {}
+            bas = [max(((x.weight, o.vertex_groups[x.group].name) for x in v.groups), default=(0, ""))[1] for v in g.vertices]
+            for f in g.polygons:
+                y = yuva_bul(g.materials[f.material_index].name, p["yuvalar"], f.material_index)
+                k = p["yuvalar"][y]["malzeme"] if y is not None else ""
+                b = bas[f.vertices[0]]
+                if ad == "yoldas":
+                    c = renk[1][list(f.loop_indices) if renk[0] == "CORNER" else list(f.vertices)].mean(0) if renk else np.zeros(4)
+                    b = f"G{c[1]:.2f}"
+                else:
+                    b = re.sub(r"(_\\d+)?(_l|_r)$", "", b)
+                gruplar.setdefault((k, b), []).append(f)
+            for (k, b), yuz in sorted(gruplar.items(), key=lambda x: -len(x[1]))[:70]:
+                if len(yuz) < 12:
+                    continue
+                j = veri["malzemeler"].get(k) or {}
+                tum = j.get("tum_dokular") or {}
+                m = np.mean([f.center for f in yuz], 0)
+                satir = f"TANI {j.get('ad')} {b} yüz {len(yuz)} orta {np.round(m, 2).tolist()}"
+                if uv:
+                    t = np.array([np.mean([uv[i].uv for i in f.loop_indices], 0) for f in yuz])
+                    for ds in ("Diffuse", "PM_Diffuse", "SRM", "Emissive", "PM_Emissive", "Mask", "TechArtMask", "Flipbook Eye Lines Tex"):
+                        v = onbellek.setdefault(tum.get(ds), doku_ozet(tum.get(ds)) if tum.get(ds) else None)
+                        if v is not None and not re.search("Black|White|Gradient|Spectrum|ThinFilm", tum[ds]):
+                            q = v[np.clip(((t[:, 1] % 1) * v.shape[0]).astype(int), 0, v.shape[0] - 1), np.clip(((t[:, 0] % 1) * v.shape[1]).astype(int), 0, v.shape[1] - 1)]
+                            satir += f" {ds[:9]}=" + "".join("%02x" % int(255 * min(1, x)) for x in q.mean(0)) + "/" + "".join("%02x" % int(255 * min(1, x)) for x in np.percentile(q, 90, axis=0)[:3])
+                yaz(satir)
+        for ad2, u, *k in p.get("iskelet", []):
+            if "Shard" in ad2 or "Handle" in ad2:
+                yaz(f"TANI kemik {ad2} {np.round((C @ kemikler(p['iskelet'])[ad2])[:3, 3], 2).tolist()}")
+
+
+onbellek = {}
+
 if __name__ == "__main__":
-    ana()
+    tani() if IS == "tani" else ana()

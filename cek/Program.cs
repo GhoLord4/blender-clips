@@ -684,6 +684,21 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
                             Not("STIL " + new string(l));
                 var b = metin.IndexOf("\"BaseCharacterParts\"", StringComparison.Ordinal);
                 var parcaAd = b < 0 ? [] : Regex.Matches(metin[b..metin.IndexOf(']', b)], "/([A-Za-z0-9_]+)\\.").Select(m => m.Groups[1].Value).Distinct().ToList();
+                string Tur(string ad) => dizin.TryGetValue(ad, out var cpf) && Regex.Match(Yaz(Yukle(cpf.PathWithoutExtension)), "\"CharacterPartType\":\"EFortCustomPartType::(\\w+)\"") is { Success: true } t ? t.Groups[1].Value : "Head";
+                var degisen = new JObject();
+                var stil = Ortam("STIL", "");
+                if (stil != "")
+                {
+                    var secim = JArray.Parse(metin).SelectMany(x => x["Properties"]?["PartOptions"] as JArray ?? []).FirstOrDefault(x => string.Equals((string?)x["VariantName"]?["SourceString"] ?? (string?)x["VariantName"]?["LocalizedString"], stil, StringComparison.OrdinalIgnoreCase));
+                    foreach (var y in (secim?["VariantParts"] as JArray ?? []).Select(x => ((string)x["AssetPathName"]!).Split('.')[^1]))
+                    {
+                        parcaAd.RemoveAll(x => Tur(x) == Tur(y));
+                        parcaAd.Add(y);
+                    }
+                    foreach (var y in secim?["VariantMaterials"] as JArray ?? [])
+                        degisen[((string)y["MaterialToSwap"]!["AssetPathName"]!).Split('.')[^1]] = (string)y["OverrideMaterial"]!["AssetPathName"]!;
+                    Not($"  stil {stil}: {(secim is null ? "bulunamadı" : degisen.ToString(Formatting.None))}");
+                }
                 Not($"{id}: parçalar {string.Join(", ", parcaAd)}");
                 var parcalar = new JArray();
                 USkeletalMesh? govde = null;
@@ -698,7 +713,15 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
                         continue;
                     }
                     Not($"  {ad}: {sk.Name} kemik {sk.ReferenceSkeleton.FinalRefBoneInfo.Length} değişen malzeme {Regex.Matches(cpMetin, "MaterialOverrideIndex").Count}");
-                    parcalar.Add(Parca(sk, 2048));
+                    var parca = Parca(sk, 2048);
+                    foreach (var y in parca["yuvalar"]!)
+                        if (degisen[Path.GetFileNameWithoutExtension(((string?)y["malzeme"] ?? "").Split('.')[0])] is { } yeniYol && provider.TryLoadPackageObject<UMaterialInterface>((string)yeniYol!, out var yeni))
+                        {
+                            y["malzeme"] = yeni.GetPathName();
+                            malzemeler[yeni.GetPathName()] ??= MalzemeYaz(yeni, 2048, true);
+                            Not($"    {y["ad"]} → {yeni.Name}");
+                        }
+                    parcalar.Add(parca);
                     if (govde is null || ad.Contains("Body")) govde = sk;
                 }
                 var p = new JObject();
@@ -786,8 +809,8 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
         if (Ortam("AYRINTI", "") != "1") continue;
         Not($"MALZEME {v["ad"]} {v["karisim"]} {v["golge"]}");
         Not($"   dokular: {string.Join(" | ", ((JObject?)v["tum_dokular"])?.Properties().Select(x => $"{x.Name}={Path.GetFileName((string)x.Value!)}") ?? [])}");
-        Not($"   renkler: {string.Join(" ", ((JObject?)v["renkler"])?.Properties().Take(46).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(q => ((float)q).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])}");
-        Not($"   sayılar: {string.Join(" ", ((JObject?)v["sayilar"])?.Properties().Take(60).Select(p => $"{p.Name}={((float)p.Value).ToString("F2", CultureInfo.InvariantCulture)}") ?? [])}");
+        Not($"   renkler: {string.Join(" ", ((JObject?)v["renkler"])?.Properties().Where(p => !Regex.IsMatch(p.Name, "ClothSim|^Hide|HitGlow|Derez|Debug|Crosshair|Offset$")).Take(46).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(q => ((float)q).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])}");
+        Not($"   sayılar: {string.Join(" ", ((JObject?)v["sayilar"])?.Properties().Where(p => !Regex.IsMatch(p.Name, "ClothSim|^Hide|HitGlow|Rim|Debug|Threshold|_pose$")).Take(70).Select(p => $"{p.Name}={((float)p.Value).ToString("F2", CultureInfo.InvariantCulture)}") ?? [])}");
         Not($"   açık: {string.Join(" ", ((JObject?)v["anahtarlar"])?.Properties().Where(p => (bool)p.Value).Take(40).Select(p => p.Name) ?? [])}");
     }
 }

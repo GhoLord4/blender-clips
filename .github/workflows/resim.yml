@@ -21,7 +21,7 @@ on:
       profil:
         description: "profil resmi"
         type: choice
-        options: [yok, plan, hepsi, banner, pfp]
+        options: [yok, tani, plan, hepsi, banner, pfp]
         default: yok
 
 concurrency:
@@ -86,8 +86,8 @@ jobs:
           ESYALAR: SM_SpeakersStack_Stage SM_DJ_Speaker_01 SM_Garage_TireRack_A SM_Garage_TirePile_C SM_Garage_Cabinet_A SM_Garage_Toolbox_A SM_Garage_Shelves_A SM_Garage_EngineLift_A
           KAPLAMALAR: T_PolishedConcrete_DarkGrey T_Neo_SmoothConcrete_Dark T_Bunker_Concrete_Wall_A T_Bunker_Concrete_Ceiling_A T_Kurai_Wall_Metal_Panel_A_A T_Clean_Concrete
           DOTNET_GCConserveMemory: "8"
-          STIL_LISTE: ${{ inputs.profil == 'yok' && '1' || '' }}
-          AYRINTI: ${{ inputs.profil == 'yok' && '1' || '' }}
+          STIL: Echobreaker
+          AYRINTI: ${{ inputs.profil == 'tani' && '1' || '' }}
         run: |
           set -o pipefail
           timeout 30m dotnet cek/yayin/cek.dll 2>&1 | tee cek.txt
@@ -112,9 +112,9 @@ jobs:
         run: |
           set -o pipefail
           ~/blender/blender -b --factory-startup --python-exit-code 1 -P klip/profil.py 2>&1 | grep -v "^Info\|^Fra:" | tee test.txt
-          python3 klip/efekt.py profil
+          if [ -f render/banner.png ] || [ -f render/pfp.png ]; then python3 klip/efekt.py profil; fi
       - name: Profili Discord'a at
-        if: inputs.profil != 'yok' && inputs.profil != 'plan'
+        if: inputs.profil != 'yok' && inputs.profil != 'plan' && inputs.profil != 'tani'
         env:
           BASLIK: Banner ve profil resmi
         run: bash klip/post.sh at_profil
@@ -124,5 +124,5 @@ jobs:
           BASLIK: Resim • ${{ inputs.items }}
         run: bash klip/post.sh at_resim
       - name: Hatayı Discord'a at
-        if: failure() && inputs.profil != 'plan' && (inputs.sahne == '' || inputs.profil != 'yok')
+        if: failure() && inputs.profil != 'plan' && inputs.profil != 'tani' && (inputs.sahne == '' || inputs.profil != 'yok')
         run: bash klip/post.sh hata
