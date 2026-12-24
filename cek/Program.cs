@@ -614,9 +614,9 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
     JObject PozAl(string ad, USkeletalMesh hedef, float an)
     {
         if (!dizin.TryGetValue(ad, out var f)) throw new Exception("dosya yok");
-        var seq = Yukle(f.PathWithoutExtension).OfType<UAnimSequence>().FirstOrDefault() ?? throw new Exception("hareket değil");
+        var seq = Yukle(f.PathWithoutExtension).OfType<UAnimationAsset>().FirstOrDefault(x => x is UAnimSequence or UAnimMontage) ?? throw new Exception("hareket değil");
         var iskelet = seq.Skeleton!.Load<USkeleton>()!;
-        var c = iskelet.ConvertAnims(seq).Sequences[0];
+        var c = seq.ConvertAnims().Sequences[0];
         c.RetargetTracks(hedef.ReferenceSkeleton);
         var kare = MathF.Min(c.NumFrames - 1, c.NumFrames * an);
         var r = iskelet.ReferenceSkeleton;
@@ -709,7 +709,7 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
                 {
                     Not("YOLDAS HAREKET " + string.Join(" ", dizin.Keys.Where(k => k.Contains(kod, StringComparison.OrdinalIgnoreCase)).OrderBy(k => k.Length).Take(90)));
                     var p = new JObject();
-                    var kemik = ana.ReferenceSkeleton.FinalRefBoneInfo.Select(x => x.Name.Text).Where(x => Regex.IsMatch(x, "^(pelvis|spine|neck|head|tail)|(upperarm|lowerarm|hand|thigh|calf|foot|ball)_[lr]$", RegexOptions.IgnoreCase)).Take(34).ToArray();
+                    var kemik = ana.ReferenceSkeleton.FinalRefBoneInfo.Select(x => x.Name.Text).Where(x => Regex.IsMatch(x, "^(pelvis|spine|neck|head$|tail|ear_01|jaw)|_(fr|bk)_[lr]$", RegexOptions.IgnoreCase)).Take(52).ToArray();
                     foreach (var ad in yoldasPoz)
                         try
                         {
@@ -761,7 +761,7 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
     sahne["malzemeler"] = malzemeler;
     foreach (var v in malzemeler.Properties().Select(x => (JObject)x.Value).Where(v => v["tum_dokular"] is not null))
     {
-        if (!Regex.IsMatch((string?)v["ad"] ?? "", "Techno|Shadow|Star_Walker|Macht|SandTote")) continue;
+        if (Ortam("AYRINTI", "") != "1") continue;
         Not($"MALZEME {v["ad"]} {v["karisim"]} {v["golge"]}");
         Not($"   dokular: {string.Join(" | ", ((JObject?)v["tum_dokular"])?.Properties().Select(x => $"{x.Name}={Path.GetFileName((string)x.Value!)}") ?? [])}");
         Not($"   renkler: {string.Join(" ", ((JObject?)v["renkler"])?.Properties().Take(46).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(q => ((float)q).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])}");

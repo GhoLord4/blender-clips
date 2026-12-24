@@ -45,7 +45,7 @@ jobs:
         id: derlenmis
         with:
           path: cek/yayin
-          key: cek-${{ env.C4P }}-${{ hashFiles('cek/*') }}
+          key: resim-${{ env.C4P }}-${{ hashFiles('cek/*') }}
       - uses: actions/cache@v4
         with:
           path: ~/blender
@@ -60,6 +60,9 @@ jobs:
           git -C c4p fetch -q --depth 1 https://github.com/FabianFG/CUE4Parse "$C4P"
           git -C c4p checkout -q FETCH_HEAD
           dotnet publish cek/cek.csproj -c Release -o cek/yayin -v q -nologo 2>&1 | tee derleme.txt
+          git -C c4p submodule update -q --init --recursive --depth 1 CUE4Parse-Natives/ACL/external/acl
+          N=c4p/CUE4Parse-Natives
+          g++ -shared -fPIC -O2 -std=c++14 -DWITH_ACL -I $N/common -I $N/ACL/external/acl/includes -I $N/ACL/external/acl/external/rtm/includes $N/ACL/ACL.cpp $N/Features.cpp -o cek/yayin/CUE4Parse-Natives.so
       - name: Araçları kur
         run: |
           sudo apt-get update -qq
