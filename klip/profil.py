@@ -22,7 +22,7 @@ ORNEK = int(os.environ.get("ORNEK", "112"))
 C = np.diag([0.01, -0.01, 0.01, 1.0])
 CT = np.diag([100.0, -100.0, 100.0, 1.0])
 
-RENK = {"CarBody_Macht": (0.115, 0.020, 0.50), "CarBody_SandTote": (0.46, 0.49, 0.56)}
+RENK = {"CarBody_Macht": (0.060, 0.010, 0.40), "CarBody_SandTote": (0.006, 0.007, 0.013)}
 
 
 def birim(q, t, s):
@@ -129,7 +129,7 @@ def seffaf():
 def dolu_doku(tum, *adlar):
     for a in adlar:
         d = tum.get(a)
-        if d and not any(x in d for x in ("T_Black", "T_White", "Blank", "FlatNormal", "T_VertGradient", "ThinFilm")):
+        if d and not any(x in d for x in ("T_Black", "T_White", "Blank", "FlatNormal", "Gradient", "ThinFilm", "3px", "Fuzz")):
             return d
     return None
 
@@ -164,17 +164,6 @@ def esya_malzeme(j, depo, isik=4.0):
     if eim:
         ag.links.new(dokunode(ag, eim).outputs["Color"], b.inputs["Emission Color"])
         b.inputs["Emission Strength"].default_value = isik
-    if "Star_Walker" in ad:
-        b.inputs["Coat Weight"].default_value, b.inputs["Coat Roughness"].default_value = 1.0, 0.04
-    if "FaceAcc" in ad:
-        maske = resim(tum.get("Mask"), False)
-        if maske:
-            ayir = ag.nodes.new("ShaderNodeSeparateColor")
-            ag.links.new(dokunode(ag, maske).outputs["Color"], ayir.inputs[0])
-            b.inputs["Thin Film Thickness"].default_value = 420
-            ag.links.new(matematik(ag, "MULTIPLY", ayir.outputs[2], 1.0), b.inputs["Coat Weight"])
-    if "ShadowLap" in ad:
-        b.inputs["Sheen Weight"].default_value, b.inputs["Sheen Roughness"].default_value = 0.35, 0.4
     return m
 
 
@@ -201,9 +190,32 @@ def bukum(iskelet, poz, isler):
     return poz
 
 
-def kafa_cevir(derece):
+def hizala(a, b, oran):
+    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
+    e = np.cross(a, b)
+    n = np.linalg.norm(e)
+    m = np.eye(4)
+    if n < 1e-6:
+        return m
+    e, t = e / n, math.atan2(n, float(a @ b)) * oran
+    k = np.array([[0, -e[2], e[1]], [e[2], 0, -e[0]], [-e[1], e[0], 0]])
+    m[:3, :3] += math.sin(t) * k + (1 - math.cos(t)) * k @ k
+    return m
+
+
+def yuz_don(hedef):
+    hedef = np.array(hedef, float)
+
+    def yon(iskelet, poz):
+        return (kemikler(iskelet, poz)["head"] @ np.linalg.inv(kemikler(iskelet)["head"]))[:3, :3] @ np.array([0.0, 1.0, 0.0])
+
     def yap(iskelet, poz):
-        return bukum(iskelet, poz, [("neck_01", eksen_don("z", -derece * 0.35)), ("head", eksen_don("z", -derece * 0.65))])
+        f = yon(iskelet, poz)
+        p = bukum(iskelet, poz, [("neck_01", hizala(f, hedef, 0.35))])
+        p = bukum(iskelet, p, [("head", hizala(yon(iskelet, p), hedef, 0.92))])
+        if len(iskelet) > 120:
+            yaz(f"  yüz yönü {np.round(f, 2)} → {np.round(yon(iskelet, p), 2)}")
+        return p
     return yap
 
 
@@ -226,59 +238,139 @@ def otur(iskelet, poz):
     return p
 
 
-def canli_kur(parcalar, ham, veri, kol, isik=4.0, goz=None, uydur=None):
+def zirh_malzeme(j, depo):
+    yol = j.get("yol")
+    if yol in depo:
+        return depo[yol]
+    tum, ad = j.get("tum_dokular") or {}, j.get("ad") or "x"
+    m, ag, b = yeni_malzeme(ad[:50])
+    depo[yol] = m
+    taban = dokunode(ag, resim(tum.get("Diffuse"), True)).outputs["Color"]
+    ag.links.new(taban, b.inputs["Base Color"])
+    srm = resim(dolu_doku(tum, "SRM"), False)
+    if srm:
+        ayir = ag.nodes.new("ShaderNodeSeparateColor")
+        ag.links.new(dokunode(ag, srm).outputs["Color"], ayir.inputs[0])
+        ag.links.new(matematik(ag, "MULTIPLY", ayir.outputs[1], 0.72), b.inputs["Roughness"])
+        ag.links.new(ayir.outputs[2], b.inputs["Metallic"])
+    nim = resim(dolu_doku(tum, "Normals"), False)
+    if nim:
+        normal_bagla(ag, b, nim, 1.0)
+    isik = None
+    if "Hair" not in ad:
+        eim = resim(dolu_doku(tum, "Emissive"), True)
+        if eim:
+            isik = renk_karis(ag, 1.0, dokunode(ag, eim).outputs["Color"], (1.6, 1.6, 1.6) if "Eyes" not in ad else (3.0, 3.0, 3.0), "MULTIPLY")
+    fx = resim(dolu_doku(tum, "TechArtMask"), False)
+    if fx:
+        ayir = ag.nodes.new("ShaderNodeSeparateColor")
+        ag.links.new(dokunode(ag, fx).outputs["Color"], ayir.inputs[0])
+        if "Hair" in ad:
+            desen = renk_karis(ag, 1.0, taban, (1.5, 1.2, 1.9), "MULTIPLY")
+        else:
+            n = matematik(ag, "MULTIPLY", gurul(ag, 7.5, 1.5, 0.5), 64.0)
+            a = matematik(ag, "MULTIPLY_ADD", matematik(ag, "SINE", n), 0.5, 0.5)
+            c = matematik(ag, "MULTIPLY_ADD", matematik(ag, "SINE", matematik(ag, "ADD", n, 2.3, kis=False)), 0.5, 0.5)
+            desen = renk_karis(ag, aralik(ag, a, 0.40, 0.62), (0.03, 0.42, 1.55), (1.55, 0.10, 0.95))
+            desen = renk_karis(ag, aralik(ag, c, 0.66, 0.82), desen, (0.14, 0.05, 0.80))
+        parca = renk_karis(ag, ayir.outputs[0], (0, 0, 0), desen)
+        amblem = renk_karis(ag, aralik(ag, ayir.outputs[1], 0.90, 0.97), (0, 0, 0), (0.04, 0.20, 0.95))
+        parca = renk_karis(ag, 1.0, parca, amblem if "Hair" not in ad else (0, 0, 0), "ADD")
+        isik = renk_karis(ag, 1.0, isik, parca, "ADD") if isik is not None else parca
+    if isik is not None:
+        ag.links.new(isik, b.inputs["Emission Color"])
+        b.inputs["Emission Strength"].default_value = 1.0
+    b.inputs["Coat Weight"].default_value, b.inputs["Coat Roughness"].default_value = 0.35, 0.12
+    return m
+
+
+def kopek_malzeme(j, depo):
+    yol = j.get("yol")
+    if yol in depo:
+        return depo[yol]
+    tum, ad = j.get("tum_dokular") or {}, j.get("ad") or "x"
+    if "BodyAccExtra" in ad:
+        m, ag, b = yeni_malzeme("goz_cizgi")
+        b.inputs["Base Color"].default_value, b.inputs["Roughness"].default_value = (0.002, 0.002, 0.003, 1), 0.5
+        ayir = ag.nodes.new("ShaderNodeSeparateColor")
+        ag.links.new(dokunode(ag, resim(tum.get("Flipbook Eye Lines Tex"), False)).outputs["Color"], ayir.inputs[0])
+        ag.links.new(aralik(ag, ayir.outputs[0], 0.30, 0.55), b.inputs["Alpha"])
+        depo[yol] = m
+        return m
+    m = esya_malzeme(j, depo, 0.0)
+    if ad.endswith("ShadowLap_Body"):
+        ag = m.node_tree
+        b = next(n for n in ag.nodes if n.type == "BSDF_PRINCIPLED")
+        parlak = dokunode(ag, resim(tum.get("Emissive"), False)).outputs["Color"]
+        ayir = ag.nodes.new("ShaderNodeSeparateColor")
+        ag.links.new(parlak, ayir.inputs[0])
+        doku = dokunode(ag, resim(tum.get("Diffuse"), True)).outputs["Color"]
+        kurk = renk_karis(ag, 1.0, doku, (0.050, 0.042, 0.066), "MULTIPLY")
+        mor = renk_karis(ag, 1.0, doku, (1.0, 0.075, 1.0), "MULTIPLY")
+        maske = aralik(ag, ayir.outputs[0], 0.08, 0.55)
+        ag.links.new(renk_karis(ag, maske, kurk, mor), b.inputs["Base Color"])
+        ag.links.new(renk_karis(ag, maske, (0, 0, 0), (0.95, 0.035, 0.90)), b.inputs["Emission Color"])
+        b.inputs["Emission Strength"].default_value = 1.5
+        b.inputs["Sheen Weight"].default_value, b.inputs["Sheen Roughness"].default_value = 0.25, 0.35
+        b.inputs["Sheen Tint"].default_value = (0.45, 0.35, 0.9, 1)
+    return m
+
+
+def kazma_malzeme(j, depo):
+    yol = j.get("yol")
+    if yol in depo:
+        return depo[yol]
+    m = esya_malzeme(j, depo, 0.0)
+    ag, tum = m.node_tree, j.get("tum_dokular") or {}
+    b = next(n for n in ag.nodes if n.type == "BSDF_PRINCIPLED")
+    doku = dokunode(ag, resim(tum.get("PM_Diffuse"), True)).outputs["Color"]
+    ag.links.new(renk_karis(ag, 1.0, doku, (0.30, 0.24, 0.34), "MULTIPLY"), b.inputs["Base Color"])
+    b.inputs["Metallic"].default_value, b.inputs["Roughness"].default_value = 0.80, 0.24
+    b.inputs["Coat Weight"].default_value, b.inputs["Coat Roughness"].default_value = 0.6, 0.06
+    eim = resim(tum.get("PM_Emissive"), True)
+    if eim:
+        ag.links.new(renk_karis(ag, 1.0, dokunode(ag, eim).outputs["Color"], (1.5, 0.35, 1.7), "MULTIPLY"), b.inputs["Emission Color"])
+        b.inputs["Emission Strength"].default_value = 7.0
+    return m
+
+
+def canli_kur(parcalar, ham, veri, kol, mal, uydur=None, yuz_ayir=False):
     depo, hepsi, gizli = {}, [], 0
-    el = None
     for p in parcalar:
         poz = uydur(p["iskelet"], ham) if uydur else ham
         ref, dunya = kemikler(p["iskelet"]), kemikler(p["iskelet"], poz)
         sapma = {k: C @ dunya[k] @ np.linalg.inv(ref[k]) @ CT for k in ref}
-        silah = poz.get("_silah")
-        if silah and silah["ust"] in dunya and len(dunya) > 120:
-            el = dunya[silah["ust"]]
-            for x in silah["zincir"]:
-                el = el @ birim(x[0:4], x[4:7], x[7:10])
-            el = C @ el @ CT
         for o in model_al(p, kol):
-            def bul(y):
-                j = veri["malzemeler"].get(y["malzeme"]) or {}
-                if goz and goz in (j.get("ad") or ""):
-                    return isik_malzeme("goz", (0.85, 0.92, 1.0), 7)
-                return esya_malzeme(j, depo, isik)
-            yuvalari_boya(o, p["yuvalar"], bul)
-            if goz:
-                goz_ayikla(o, goz)
+            yuvalari_boya(o, p["yuvalar"], lambda y: mal(veri["malzemeler"].get(y["malzeme"]) or {}, depo))
+            if yuz_ayir:
+                goz_ayikla(o)
             gizli += agirlastir(o, sapma)
             hepsi.append(o)
     a, b = sinir(hepsi)
     yaz(f"  {len(hepsi)} parça, boy {np.round(b - a, 2)}, bağsız nokta {gizli}")
-    return hepsi, el
+    return hepsi
 
 
-def goz_ayikla(o, goz):
+def goz_ayikla(o):
     ag = o.data
-    no = [i for i, m in enumerate(ag.materials) if m and m.name.startswith("goz")]
-    if not no or not len(ag.color_attributes):
+    if not len(ag.color_attributes):
         return
     ca = ag.color_attributes[0]
     v = np.empty(len(ca.data) * 4)
     ca.data.foreach_get("color", v)
     v = v.reshape(-1, 4)[:, 1]
-    if ca.domain == "CORNER":
-        kose = lambda f: v[list(f.loop_indices)]
-    else:
-        kose = lambda f: v[list(f.vertices)]
-    deger = {f.index: float(np.mean(kose(f))) for f in ag.polygons if f.material_index in no}
-    if not deger:
-        return
-    d = np.array(list(deger.values()))
-    ayrik = sorted(set(np.round(d, 2)))
-    hedef = min(ayrik, key=lambda x: abs(x - 0.10))
     ag.materials.append(seffaf())
-    for i, x in deger.items():
-        if abs(x - hedef) > 0.03:
-            ag.polygons[i].material_index = len(ag.materials) - 1
-    yaz(f"göz şekilleri {ayrik[:14]} seçilen {hedef}, yüz {int((abs(d - hedef) <= 0.03).sum())}/{len(d)}")
+    ag.materials.append(isik_malzeme("goz", (0.93, 0.95, 1.0), 1.25))
+    n, say = len(ag.materials), [0, 0]
+    for f in ag.polygons:
+        g = float(np.mean(v[list(f.loop_indices) if ca.domain == "CORNER" else list(f.vertices)]))
+        if 0.125 < g < 0.95:
+            f.material_index = n - 2
+            say[0] += 1
+        elif g <= 0.125 and "goz_cizgi" not in ag.materials[f.material_index].name:
+            f.material_index = n - 1
+            say[1] += 1
+    yaz(f"  göz: gizlenen yüz {say[0]}, açık göz {say[1]}")
 
 
 def sinir(nesneler):
@@ -652,7 +744,16 @@ def garaj(veri, kol):
     duvar = beton("duvar", veri, "T_Bunker_Concrete_Wall_A", 0.24, (0.62, 0.62, 0.70))
     tavan = beton("tavan", veri, "T_Bunker_Concrete_Ceiling_A", 0.22, (0.40, 0.40, 0.46), 0.85)
     kolon = beton("kolon", veri, "T_Clean_Concrete", 0.35, (0.55, 0.55, 0.62))
-    panel = beton("panel", veri, "T_Kurai_Wall_Metal_Panel_A_A", 0.45, (0.50, 0.50, 0.60), 0.45)
+    panel, ag, b = yeni_malzeme("panel")
+    b.inputs["Base Color"].default_value, b.inputs["Metallic"].default_value, b.inputs["Roughness"].default_value = (0.030, 0.032, 0.046, 1), 0.7, 0.38
+    dalga = ag.nodes.new("ShaderNodeTexWave")
+    dalga.bands_direction = "Y"
+    dalga.inputs["Scale"].default_value = 2.6
+    ag.links.new(ag.nodes.new("ShaderNodeNewGeometry").outputs["Position"], dalga.inputs["Vector"])
+    bp = ag.nodes.new("ShaderNodeBump")
+    bp.inputs["Strength"].default_value, bp.inputs["Distance"].default_value = 0.8, 0.02
+    ag.links.new(dalga.outputs["Fac"], bp.inputs["Height"])
+    ag.links.new(bp.outputs[0], b.inputs["Normal"])
     metal, _, b = yeni_malzeme("metal")
     b.inputs["Base Color"].default_value, b.inputs["Metallic"].default_value, b.inputs["Roughness"].default_value = (0.30, 0.31, 0.34, 1), 1.0, 0.36
     koyu, _, b = yeni_malzeme("koyu_metal")
@@ -662,7 +763,7 @@ def garaj(veri, kol):
         nesne("duvar", [(s * 9, -16, 0), (s * 9, 40, 0), (s * 9, 40, H), (s * 9, -16, H)], [(0, 1, 2, 3)], duvar, kol)
         for y in np.arange(1.0, 39, 6.0):
             kutu("panel", (s * 8.93, y + 3, 2.1), (0.10, 4.6, 2.6), panel, kol)
-            kutu("panel_isik", (s * 8.86, y + 3, 0.72), (0.03, 4.4, 0.05), isik_malzeme("panel_isik", gecis(0.06 if s < 0 else 0.94), 9), kol)
+            kutu("panel_isik", (s * 8.86, y + 3, 0.72), (0.03, 4.4, 0.05), isik_malzeme("panel_isik", gecis(0.06 if s < 0 else 0.94), 6), kol)
     nesne("tavan", [(-10, -16, H), (10, -16, H), (10, 40, H), (-10, 40, H)], [(0, 1, 2, 3)], tavan, kol)
     nesne("arka", [(-10, 38, 0), (10, 38, 0), (10, 38, H), (-10, 38, H)], [(0, 1, 2, 3)], duvar, kol)
     sari, mor = boya_cizgi("sari_cizgi", (0.55, 0.36, 0.02)), boya_cizgi("beyaz_cizgi", (0.62, 0.62, 0.66))
@@ -674,7 +775,7 @@ def garaj(veri, kol):
             kutu("kolon_taban", (x, y, 0.14), (0.72, 0.72, 0.28), koyu, kol)
             for k in (-1, 1):
                 kutu("kolon_kose", (x + k * 0.31, y - 0.31, 1.15), (0.05, 0.05, 1.7), koyu, kol)
-            kutu("kolon_isik", (x - s * 0.33, y - 0.33, 2.45), (0.045, 0.045, 3.5), isik_malzeme("kolon_isik", gecis(0.02 if s < 0 else 0.98), 13), kol)
+            kutu("kolon_isik", (x - s * 0.33, y - 0.33, 2.45), (0.045, 0.045, 3.5), isik_malzeme("kolon_isik", gecis(0.02 if s < 0 else 0.98), 7), kol)
             yazi3(f"{'A' if s < 0 else 'B'}{no + 1}", (x, y - 0.315, 1.75), 0.46, mor, kol)
     for x, r, z in ((-4.5, 0.085, 4.22), (-4.24, 0.05, 4.24), (4.4, 0.11, 4.20), (4.75, 0.045, 4.25), (2.1, 0.06, 4.05)):
         boru([(x, -16, z), (x, 38, z)], r, metal, kol)
@@ -683,23 +784,27 @@ def garaj(veri, kol):
     kutu("kanal", (-2.55, 11, 4.12), (0.95, 54, 0.42), metal, kol)
     for y in np.arange(-14, 38, 1.5):
         kutu("kanal_ek", (-2.55, y, 4.12), (1.0, 0.05, 0.47), koyu, kol)
-    petek_tavan(4.02, 3.4, -4.5, 6.4, 6.0, kol)
-    petek_tavan(4.02, 3.4, 12.0, 37.0, 5.0, kol)
+    petek_tavan(4.02, 5.3, -5.5, 6.4, 5.0, kol)
+    petek_tavan(4.02, 3.4, 12.0, 37.0, 3.6, kol)
     halka_yer = (0.0, 9.2, 2.12)
     cember(2.10, 0.13, halka_yer, kol, 0, 36, koyu)
-    cember(1.95, 0.045, (0, 9.08, 2.12), kol, 24)
-    cember(2.27, 0.018, (0, 9.08, 2.12), kol, 14)
-    cember(1.76, 0.014, (0, 9.16, 2.12), kol, 12)
+    cember(1.95, 0.045, (0, 9.08, 2.12), kol, 9)
+    cember(2.27, 0.018, (0, 9.08, 2.12), kol, 6)
+    cember(1.76, 0.014, (0, 9.16, 2.12), kol, 6)
     for s in (-1, 1):
         kutu("ayak", (s * 1.45, 9.25, 0.22), (0.5, 0.7, 0.44), koyu, kol)
     kutu("sahne", (0, 9.5, 0.05), (9.2, 2.6, 0.10), koyu, kol)
     kutu("sahne_isik", (0, 8.18, 0.06), (9.2, 0.03, 0.035), isik_malzeme("sahne_isik", gecis(0.5), 9), kol)
+    siyah, _, b = yeni_malzeme("ekran")
+    b.inputs["Base Color"].default_value, b.inputs["Roughness"].default_value = (0.008, 0.008, 0.012, 1), 0.10
     for s in (-1, 1):
-        esya_koy(veri, "SM_SpeakersStack_Stage", s * 3.55, 9.6, -s * 10, kol, depo, 1.0, 0.10, 6)
-        esya_koy(veri, "SM_DJ_Speaker_01", s * 7.3, 7.4, -s * 28, kol, depo, 1.0, 0.0, 6)
+        kutu("ekran", (s * 4.10, 9.75, 1.95), (3.05, 0.12, 3.0), siyah, kol)
+        for no in range(15):
+            u = no / 14
+            boy = 0.16 + 2.3 * (abs(math.sin(no * 1.9 + 0.7) * math.cos(no * 0.83 + 0.4 * s)) ** 0.9) * (1 - 0.45 * u)
+            x = s * (2.78 + 2.64 * u)
+            kutu("ses_cubuk", (x, 9.66, 1.95), (0.088, 0.05, boy), isik_malzeme("ses_cubuk", gecis(0.5 + x / 11.5), 5.0), kol)
     esya_koy(veri, "SM_Garage_TireRack_A", 8.1, 2.2, -90, kol, depo)
-    esya_koy(veri, "SM_Garage_Toolbox_A", 7.3, 4.9, -50, kol, depo)
-    esya_koy(veri, "SM_Garage_Cabinet_A", -8.3, 2.4, 90, kol, depo)
     esya_koy(veri, "SM_Garage_TirePile_C", -7.5, 5.2, 40, kol, depo)
     esya_koy(veri, "SM_Garage_EngineLift_A", 7.4, 12.5, -60, kol, depo)
     esya_koy(veri, "SM_Garage_Shelves_A", -8.2, 13.5, 90, kol, depo)
@@ -752,28 +857,159 @@ def kasa(x, y, en, der, yuk, kol):
     return [o for o in kol.objects if o not in once]
 
 
+def cam_malzeme():
+    m, ag, b = yeni_malzeme("vitrin_cam")
+    ag.nodes.remove(b)
+    gecir, yansi = ag.nodes.new("ShaderNodeBsdfTransparent"), ag.nodes.new("ShaderNodeBsdfAnisotropic")
+    gecir.inputs[0].default_value, yansi.inputs["Roughness"].default_value = (0.95, 0.97, 1.0, 1), 0.02
+    fr, kar = ag.nodes.new("ShaderNodeFresnel"), ag.nodes.new("ShaderNodeMixShader")
+    fr.inputs[0].default_value = 1.35
+    ag.links.new(fr.outputs[0], kar.inputs[0])
+    ag.links.new(gecir.outputs[0], kar.inputs[1])
+    ag.links.new(yansi.outputs[0], kar.inputs[2])
+    ag.links.new(kar.outputs[0], next(n for n in ag.nodes if n.type == "OUTPUT_MATERIAL").inputs[0])
+    return m
+
+
+def boru_duvar(ad, x, y, r, z0, z1, mal, kol, kapak=False, n=96):
+    o = silindir(ad, r, z0, z1, mal, kol, n, kapak)
+    o.data.transform(Matrix.Translation((x, y, 0)))
+    if not kapak:
+        o.data.shade_smooth()
+    return o
+
+
+def vitrin(veri, x, y, taban, yuk, kol):
+    once = set(kol.objects)
+    koyu, _, b = yeni_malzeme("vitrin_metal")
+    b.inputs["Base Color"].default_value, b.inputs["Metallic"].default_value, b.inputs["Roughness"].default_value = (0.016, 0.016, 0.022, 1), 0.9, 0.26
+    r = 0.33
+    for z0, z1, q in ((0, 0.06, r + 0.09), (0.06, taban, r + 0.03), (taban + yuk, taban + yuk + 0.12, r + 0.03)):
+        boru_duvar("vitrin_govde", x, y, q, z0, z1, koyu, kol, True)
+    for z, t in ((0.075, 0.55), (taban - 0.03, 0.30), (taban + yuk + 0.02, 0.62)):
+        boru_duvar("vitrin_isik", x, y, r + 0.036, z, z + 0.018, isik_malzeme("vitrin_isik", gecis(t), 8), kol)
+    boru_duvar("vitrin_zemin", x, y, r * 0.80, taban, taban + 0.012, isik_malzeme("vitrin_zemin", (0.30, 0.42, 1.0), 2.2), kol, True)
+    cam = boru_duvar("vitrin_cam", x, y, r, taban, taban + yuk, cam_malzeme(), kol)
+    p = veri["kazma"]
+    kazma, depo = model_al(p, kol), {}
+    for o in kazma:
+        yuvalari_boya(o, p["yuvalar"], lambda q: kazma_malzeme(veri["malzemeler"].get(q["malzeme"]) or {}, depo))
+    a, b = sinir(kazma)
+    cekirdek = Vector((C @ kemikler(p["iskelet"])["dyn_centroidShard"])[:3, 3])
+    orta = Vector((a + b) / 2)
+    m = Matrix.Translation((x, y, taban + yuk / 2)) @ Matrix.Rotation(math.radians(9), 4, "Y") @ Matrix.Rotation(math.radians(-62), 4, "Z") @ Matrix.Scale(min(1.0, (yuk - 0.12) / (b[2] - a[2])), 4) @ Matrix.Translation(-orta)
+    tasi(kazma, m)
+    u = m @ cekirdek
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=0.030, location=u)
+    o = bpy.context.object
+    for q in list(o.users_collection):
+        q.objects.unlink(o)
+    kol.objects.link(o)
+    o.name = "vitrin_cekirdek"
+    o.data.materials.append(isik_malzeme("cekirdek", (0.10, 0.75, 1.0), 26))
+    o.data.shade_smooth()
+    L = bpy.data.lights.new("cekirdek", "POINT")
+    L.color, L.energy, L.shadow_soft_size = (0.10, 0.62, 1.0), 9, 0.03
+    o = bpy.data.objects.new("vitrin_nokta", L)
+    kol.objects.link(o)
+    o.location, o.visible_camera = u, False
+    ust = alan((x, y, taban + yuk - 0.02), (x, y, 0), (0.34, 0.34), (0.80, 0.86, 1.0), 20, kol)
+    yan = alan((x - 0.9, y - 1.5, 1.7), (x, y, taban + yuk / 2), (0.3, 1.1), (0.85, 0.60, 1.0), 30, kol)
+    alici = bpy.data.collections.new("vitrin_alan")
+    for o in kazma:
+        alici.objects.link(o)
+    ust.light_linking.receiver_collection = yan.light_linking.receiver_collection = alici
+    a, b = sinir(kazma)
+    yaz(f"  vitrin kazma {np.round(a, 2)} … {np.round(b, 2)}, çekirdek {np.round(u, 2)}, en uzak {max(math.hypot(v.co.x - x, v.co.y - y) for o in kazma for v in o.data.vertices):.2f}/{r}")
+    return [o for o in kol.objects if o not in once], kazma, cam
+
+
+def huzme(yer, hedef, r, renk, guc, kol):
+    m, ag, b = yeni_malzeme("huzme")
+    ag.nodes.remove(b)
+    m.cycles.emission_sampling = "NONE"
+    boyun = ag.nodes.new("ShaderNodeAttribute")
+    boyun.attribute_name = "yol"
+    yuz = ag.nodes.new("ShaderNodeLayerWeight")
+    yuz.inputs[0].default_value = 0.5
+    kenar = matematik(ag, "POWER", matematik(ag, "SUBTRACT", 1.0, yuz.outputs["Facing"]), 2.6)
+    sol = matematik(ag, "POWER", matematik(ag, "SUBTRACT", 1.0, boyun.outputs["Fac"]), 1.7)
+    toz = matematik(ag, "MULTIPLY_ADD", gurul(ag, 1.1, 5, 0.8), 1.3, -0.12)
+    e = ag.nodes.new("ShaderNodeEmission")
+    e.inputs[0].default_value = (*renk, 1)
+    ag.links.new(matematik(ag, "MULTIPLY", matematik(ag, "MULTIPLY", matematik(ag, "MULTIPLY", kenar, sol), toz), guc), e.inputs[1])
+    t = ag.nodes.new("ShaderNodeAddShader")
+    ag.links.new(ag.nodes.new("ShaderNodeBsdfTransparent").outputs[0], t.inputs[0])
+    ag.links.new(e.outputs[0], t.inputs[1])
+    ag.links.new(t.outputs[0], next(n for n in ag.nodes if n.type == "OUTPUT_MATERIAL").inputs[0])
+    n, k = 64, 24
+    boy = (Vector(hedef) - Vector(yer)).length
+    v, f, yol = [], [], []
+    for i in range(k + 1):
+        u = i / k
+        for a in np.linspace(0, 2 * math.pi, n, endpoint=False):
+            q = 0.05 + (r - 0.05) * u
+            v.append((q * math.cos(a), q * math.sin(a), -boy * u))
+            yol.append(u)
+    for i in range(k):
+        for a in range(n):
+            f.append((i * n + a, i * n + (a + 1) % n, (i + 1) * n + (a + 1) % n, (i + 1) * n + a))
+    o = nesne("huzme", v, f, m, kol, True)
+    o.data.attributes.new("yol", "FLOAT", "POINT").data.foreach_set("value", yol)
+    o.location = yer
+    o.rotation_euler = (Vector(hedef) - Vector(yer)).to_track_quat("-Z", "Y").to_euler()
+    o.visible_shadow = o.visible_diffuse = False
+    return o
+
+
+def toz_tane(kol, adet=150):
+    r_ = np.random.default_rng(21)
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=1)
+    ana_ = bpy.context.object
+    for q in list(ana_.users_collection):
+        q.objects.unlink(ana_)
+    aglar = []
+    for renk in ((0.25, 0.65, 1.0), (1.0, 0.25, 0.75), (0.75, 0.70, 1.0)):
+        g = ana_.data.copy()
+        g.materials.append(isik_malzeme("toz", renk, 9))
+        g.materials[0].cycles.emission_sampling = "NONE"
+        aglar.append(g)
+    yeni = []
+    for i in range(adet):
+        o = bpy.data.objects.new("toz", aglar[i % 3])
+        kol.objects.link(o)
+        o.location = (r_.uniform(-4.5, 4.5), r_.uniform(-2.0, 8.0), r_.uniform(0.4, 3.4))
+        o.scale = (r_.uniform(0.0025, 0.0070),) * 3
+        yeni.append(o)
+    bpy.data.objects.remove(ana_)
+    return yeni
+
+
 def isiklar(kol):
-    alan((3.2, -5.6, 2.6), (0.4, 0, 1.0), (1.6, 1.2), (0.86, 0.80, 1.0), 60, kol)
-    alan((-6.8, -2.6, 2.5), (-2.4, 1.2, 0.8), (3.0, 1.6), (0.10, 0.52, 1.0), 360, kol)
-    alan((6.8, -2.4, 2.4), (2.6, 1.0, 0.7), (3.0, 1.6), (1.0, 0.10, 0.52), 330, kol)
+    alan((-6.8, -2.6, 2.5), (-2.4, 1.2, 0.8), (3.0, 1.6), (0.06, 0.45, 1.0), 420, kol)
+    alan((6.8, -2.4, 2.4), (2.6, 1.0, 0.7), (3.0, 1.6), (1.0, 0.08, 0.50), 380, kol)
     for y, t in ((13.5, 0.15), (13.5, 0.85), (21, 0.35), (21, 0.65), (30, 0.5)):
-        alan(((t - 0.5) * 14, y, 3.9), ((t - 0.5) * 20, y + 2.0, 0.6), (2.6, 2.6), gecis(t), 300, kol)
+        alan(((t - 0.5) * 14, y, 3.9), ((t - 0.5) * 20, y + 2.0, 0.6), (2.6, 2.6), gecis(t), 260, kol)
+    yeni = []
+    for x, hx, t in ((-6.4, -1.6, 0.04), (-4.6, -5.6, 0.12), (-2.9, 1.9, 0.30), (2.9, -1.9, 0.72), (4.6, 5.6, 0.90), (6.4, 1.6, 0.97)):
+        yeni.append(huzme((x, 7.9, 4.35), (hx, 6.6, 0.0), 0.62, gecis(t), 0.85, kol))
+        kutu("huzme_kafa", (x, 7.9, 4.42), (0.26, 0.26, 0.24), bpy.data.materials["koyu_metal"], kol)
+    return yeni
 
 
 def kisi_isik(kol, x, y, yakin):
     u = 1.0 if yakin else 1.7
-    h = (x, y, 1.42 if yakin else 1.15)
+    h = (x, y, 1.42 if yakin else 1.12)
     beyaz = [alan((x - 1.35 * u, y - 2.0 * u, 2.35 + 0.5 * (u - 1)), h, (0.9 * u, 0.7 * u), (1.0, 0.94, 0.90), 55 * u * u, kol)]
     dolgu = [alan((x + 1.7 * u, y - 1.5 * u, 1.5), h, (0.8 * u, 1.2 * u), (0.72, 0.66, 1.0), 20 * u * u, kol)]
     arka = [alan((x - 1.5 * u, y + 1.35 * u, 2.25), h, (0.5 * u, 1.3 * u), (0.08, 0.48, 1.0), 95 * u * u, kol), alan((x + 1.45 * u, y + 1.45 * u, 2.2), h, (0.5 * u, 1.3 * u), (1.0, 0.10, 0.52), 95 * u * u, kol)]
     return beyaz + dolgu + arka
 
 
-def araba_isik(kol, nesneler, x, y, renk):
+def araba_isik(kol, nesneler, x, y, renk, guc):
     grup = [
-        alan((x * 0.72, y - 3.4, 3.5), (x, y, 0.75), (3.8, 1.1), renk, 260, kol),
-        alan((x * 1.45, y - 2.6, 1.7), (x, y, 0.7), (0.5, 2.2), renk, 90, kol),
-        alan((x * 0.9, y + 0.4, 3.9), (x, y, 0.8), (3.2, 0.5), (1.0, 1.0, 1.0), 120, kol),
+        alan((x * 0.80, y - 2.6, 3.8), (x, y, 0.8), (3.4, 0.7), renk, guc, kol),
+        alan((x * 0.95, y + 1.6, 3.9), (x, y, 0.9), (3.2, 0.5), (0.9, 0.93, 1.0), guc * 0.6, kol),
     ]
     alici = bpy.data.collections.new("araba_alan")
     for o in nesneler:
@@ -781,6 +1017,13 @@ def araba_isik(kol, nesneler, x, y, renk):
     for o in grup:
         o.light_linking.receiver_collection = alici
     return grup
+
+
+def arka_far_sondur(nesneler):
+    for m in {m for o in nesneler for m in o.data.materials if m and m.use_nodes}:
+        for n in m.node_tree.nodes:
+            if n.type == "MIX" and not n.inputs[6].is_linked and tuple(round(x, 2) for x in n.inputs[6].default_value[:3]) in ((1.0, 0.03, 0.01), (1.0, 0.03, 0.02)):
+                n.inputs[6].default_value = (0, 0, 0, 1)
 
 
 def farlar(kol, arabalar):
@@ -822,15 +1065,21 @@ def plan(kam, grup, gen):
     return satir, "\n".join(satir) + "\n" + " ".join(f"{k}:%{100 * v / top:.0f}" for k, v in sorted(say.items(), key=lambda x: -x[1]))
 
 
-def pus_malzeme(bas, son):
+def pus_malzeme():
     m, ag, b = yeni_malzeme("pus")
     ag.nodes.remove(b)
     e = ag.nodes.new("ShaderNodeEmission")
     k = ag.nodes.new("ShaderNodeCameraData")
-    d = ag.nodes.new("ShaderNodeMapRange")
-    d.inputs["From Min"].default_value, d.inputs["From Max"].default_value = bas, son
-    ag.links.new(k.outputs["View Distance"], d.inputs["Value"])
-    ag.links.new(d.outputs["Result"], e.inputs[0])
+    yer = ag.nodes.new("ShaderNodeSeparateXYZ")
+    ag.links.new(ag.nodes.new("ShaderNodeNewGeometry").outputs["Position"], yer.inputs[0])
+    kanal = ag.nodes.new("ShaderNodeCombineColor")
+    for i, (kay, son) in enumerate(((k.outputs["View Distance"], 50.0), (yer.outputs[2], 5.0))):
+        d_ = ag.nodes.new("ShaderNodeMapRange")
+        d_.inputs["From Min"].default_value, d_.inputs["From Max"].default_value = 0.0, son
+        ag.links.new(kay, d_.inputs["Value"])
+        ag.links.new(d_.outputs["Result"], kanal.inputs[i])
+    ag.links.new(gurul(ag, 0.55, 5, 1.2), kanal.inputs[2])
+    ag.links.new(kanal.outputs[0], e.inputs[0])
     ag.links.new(e.outputs[0], next(n for n in ag.nodes if n.type == "OUTPUT_MATERIAL").inputs[0])
     return m
 
@@ -850,13 +1099,13 @@ def olc(satir):
     os.remove(r.filepath)
     h, w = p.shape
     ort = {}
-    for k in "KDPSM":
+    for k in "KDPSMV":
         n = [p[int((j + 0.5) / len(satir) * h), int((i + 0.5) / len(x) * w)] for j, x in enumerate(satir) for i, y in enumerate(x) if y == k]
         ort[k] = float(np.mean(n)) if n else 0.0
     return p, ort, tablo
 
 
-def ciz(ad, gen, yuk, ornek, pus, satir, isiklar_, genel):
+def ciz(ad, gen, yuk, ornek, pus, satir, isiklar_, genel, saydam):
     s = bpy.context.scene
     r, c, v = s.render, s.cycles, s.view_settings
     r.resolution_x, r.resolution_y, v.exposure = gen, yuk, 0.0
@@ -879,6 +1128,8 @@ def ciz(ad, gen, yuk, ornek, pus, satir, isiklar_, genel):
     bpy.ops.render.render(write_still=True)
     yaz(f"{ad}: {time.time() - t0:.0f} sn\n{izgara(r.filepath)}")
     k = bpy.context.view_layer
+    for o in saydam:
+        o.hide_render = True
     v.view_transform, eski, poz = "Raw", v.view_transform, v.exposure
     v.exposure, k.material_override, c.samples, c.use_denoising = 0.0, pus, 16, False
     r.filepath = os.path.join(CIKTI, f"{ad}_pus.png")
@@ -896,32 +1147,70 @@ def bak(k, yer, hedef, mm, f, odak):
     k.data.lens, k.data.dof.aperture_fstop, k.data.dof.focus_distance = mm, f, (Vector(odak) - Vector(yer)).length
 
 
+def oturak(insan):
+    en_alt, ys = 9.0, []
+    for o in insan:
+        g = {x.index for x in o.vertex_groups if x.name in ("pelvis", "deform_glute_l", "deform_glute_r")}
+        for v in o.data.vertices:
+            if sum(q.weight for q in v.groups if q.group in g) > 0.6:
+                en_alt = min(en_alt, v.co.z)
+                ys.append(v.co.y)
+    return en_alt, float(np.mean(ys))
+
+
+def kamera_yonu(kisi, kam):
+    a = math.radians(-kisi[2])
+    x, y = kam[0] - kisi[0], kam[1] - kisi[1]
+    v = Vector((x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a), 0)).normalized()
+    return (v.x, -v.y, -0.03)
+
+
 def ana():
     temizle()
     with open(os.path.join(KOK, "sahne.json"), encoding="utf-8") as f:
         veri = json.load(f)
     kol, kol_k = koleksiyon("garaj"), koleksiyon("oyuncular")
     kr, yd = veri["karakter"], veri["yoldas"]
-    kisiler = {}
-    for ad, an, uydur in (("banner", "0.1", None), ("pfp", "0.5", kafa_cevir(21))):
-        insan, el = canli_kur(kr["parcalar"], kr["pozlar"][f"FrontEnd_PickAxe_Idle_M@{an}"], veri, kol_k, uydur=uydur)
-        m = yere_koy(insan, 0, 0, 0, -0.004)
-        kazma = model_al(veri["kazma"], kol_k)
-        depo = {}
-        for o in kazma:
-            yuvalari_boya(o, veri["kazma"]["yuvalar"], lambda y: esya_malzeme(veri["malzemeler"].get(y["malzeme"]) or {}, depo, 5.0))
-        tasi(kazma, m @ Matrix(el.tolist()))
-        a, b = sinir(kazma)
-        yaz(f"  {ad} kazma {np.round(a, 2)} … {np.round(b, 2)}, el {np.round((m @ Matrix(el.tolist())).translation, 2)}")
-        kisiler[ad] = (insan, kazma)
-    kopek, _ = canli_kur([yd], yd["pozlar"]["DoveSlide_Pose_Sit"], veri, kol_k, 3.0, "BodyAccExtra", otur)
+    SAHNE_Z = 0.20
+    isler = {
+        "banner": dict(boyut=(2040, 720), poz="IdleSit_MM_02_Anim@0.1", insan=(0.12, -3.85, 4), kopek=(0.93, -3.75, -16, SAHNE_Z), san=(-3.62, 1.75, -60), mac=(3.78, 1.35, -121), kam=(0.10, -8.8, 1.02)),
+        "pfp": dict(boyut=(1200, 1200), poz="Idle_StandingLeaning_A_CMM@0.1", insan=(-0.05, 0.0, -14), kopek=(0.45, 0.24, -18, 0.745), san=(-1.75, 5.3, -80), mac=(1.75, 5.2, -101), kam=(0.0, -2.7, 1.5)),
+    }
+    isler = {k: q for k, q in isler.items() if IS in ("hepsi", k)}
+    kisiler, kutular = {}, {}
+    for ad, q in isler.items():
+        x, y, yon = q["insan"]
+        insan = canli_kur(kr["parcalar"], kr["pozlar"][q["poz"]], veri, kol_k, zirh_malzeme, yuz_don(kamera_yonu(q["insan"], q["kam"])))
+        yere_koy(insan, 0, 0, 0, -0.003)
+        z, oy = oturak(insan)
+        a, b = sinir(insan)
+        yaz(f"  {ad} duruş: {np.round(a, 2)} … {np.round(b, 2)}, oturak {z:.2f}, y {oy:.2f}")
+        q["kisi_z"] = SAHNE_Z if ad == "banner" else 0.0
+        if ad == "banner":
+            oy = max(oy, -0.02)
+            kutular[ad] = kasa(x - oy * math.sin(math.radians(yon)), y + oy * math.cos(math.radians(yon)) + 0.03, 0.74, 0.50, z + 0.022, kol)
+            for o in kutular[ad]:
+                o.location.z += SAHNE_Z
+            mal = bpy.data.materials.new("sahne_ust")
+            mal, _, b_ = yeni_malzeme("sahne_ust")
+            b_.inputs["Base Color"].default_value, b_.inputs["Roughness"].default_value, b_.inputs["Metallic"].default_value = (0.010, 0.010, 0.015, 1), 0.14, 0.3
+            kutular[ad] += [boru_duvar("sahne_on", 0.42, -3.8, 1.35, 0, SAHNE_Z, mal, kol, True, 160), boru_duvar("sahne_on_isik", 0.42, -3.8, 1.358, SAHNE_Z - 0.075, SAHNE_Z - 0.045, isik_malzeme("sahne_on_isik", (0.45, 0.35, 1.0), 6), kol, n=160)]
+            v_, _, cam = vitrin(veri, -1.10, -1.75, 0.34, 1.42, kol)
+        else:
+            kutular[ad] = kasa(0.50, 0.26, 0.60, 0.54, 0.74, kol)
+            v_, _, cam = vitrin(veri, -0.66, 1.35, 0.72, 1.36, kol)
+        kutular[ad] += v_
+        q["cam"] = cam
+        kisiler[ad] = insan
+    kopek = canli_kur([yd], yd["pozlar"]["DoveSlide_Pose_Sit"], veri, kol_k, kopek_malzeme, otur, True)
     yere_koy(kopek, 0, 0, 0, -0.003)
     pati_duzelt(kopek)
     arabalar = {p["kimlik"]: araba_kur(p, veri, kol_k, -9 if p["kimlik"].endswith("Macht") else 10) for p in veri["arabalar"]}
-    yaz("araçlar kuruldu")
+    mac, san = arabalar["CarBody_Macht"], arabalar["CarBody_SandTote"]
+    arka_far_sondur(mac + san)
     garaj(veri, kol)
-    kutu_ = kasa(0.50, 0.22, 0.60, 0.54, 0.74, kol)
-    isiklar(kol)
+    huzmeler = isiklar(kol)
+    tozlar = toz_tane(kol)
     yaz("mekân kuruldu")
     ayar()
     s = bpy.context.scene
@@ -931,56 +1220,53 @@ def ana():
     k = bpy.data.objects.new("kamera", c)
     kol.objects.link(k)
     s.camera = k
-    pus = pus_malzeme(9.0, 40.0)
+    pus = pus_malzeme()
     os.makedirs(CIKTI, exist_ok=True)
-    mac, san = arabalar["CarBody_Macht"], arabalar["CarBody_SandTote"]
-    kafa = sinir([o for o in kisiler["pfp"][0] if "Head" in o.name] or kisiler["pfp"][0])
-    kafa_z = float(kafa[0][2] * 0.4 + kafa[1][2] * 0.6)
-    yaz(f"kafa {np.round(kafa[0], 2)} … {np.round(kafa[1], 2)}")
-    harf = {"K": {o.name for k_ in kisiler.values() for o in k_[0]}, "P": {o.name for k_ in kisiler.values() for o in k_[1]}, "D": {o.name for o in kopek}, "M": {o.name for o in mac}, "S": {o.name for o in san}}
-    isler = {
-        "banner": dict(boyut=(1700, 600), insan=(0.14, -1.0, 6), kopek=(0.92, -1.20, -14, 0.0), san=(-3.10, 1.85, -58), mac=(3.35, 1.60, -124), kasa=False),
-        "pfp": dict(boyut=(1024, 1024), insan=(-0.05, 0.0, -30), kopek=(0.43, 0.20, -18, 0.745), san=(-1.65, 5.3, -80), mac=(1.75, 5.2, -101), kasa=True),
-    }
+    harf = {"K": {o.name for n in kisiler.values() for o in n}, "D": {o.name for o in kopek}, "M": {o.name for o in mac}, "S": {o.name for o in san}, "V": {o.name for n in kutular.values() for o in n if o.name.startswith("vitrin")}, "P": {o.name for n in kutular.values() for o in n if "Star" in o.name or "Walker" in o.name}}
     lamba = []
     for ad, q in isler.items():
-        if IS not in ("hepsi", ad):
-            continue
-        insan, kazma = kisiler[ad]
-        for a, (u, w) in kisiler.items():
-            goster(u + w, a == ad)
-        yerlestir(insan + kazma, *q["insan"])
+        insan = kisiler[ad]
+        for a in isler:
+            goster(kisiler[a] + kutular[a], a == ad)
+        yerlestir(insan, *q["insan"], q["kisi_z"])
         yerlestir(kopek, *q["kopek"])
         yerlestir(mac, *q["mac"])
         yerlestir(san, *q["san"])
-        goster(kutu_, q["kasa"])
         for o in lamba:
             bpy.data.objects.remove(o)
-        anahtar = kisi_isik(kol, *q["insan"][:2], ad == "pfp")
+        x, y = q["insan"][:2]
+        anahtar = kisi_isik(kol, x, y, ad == "pfp")
         hedefler = bpy.data.collections.new("isik_alan")
-        for o in insan + kazma:
+        for o in insan + kopek:
             hedefler.objects.link(o)
         for o in anahtar:
             o.light_linking.receiver_collection = hedefler
         lamba = farlar(kol, ((mac, q["mac"]), (san, q["san"]))) + anahtar
-        s_isik, m_isik = araba_isik(kol, san, *q["san"][:2], (0.72, 0.88, 1.0)), araba_isik(kol, mac, *q["mac"][:2], (1.0, 0.80, 0.93))
-        lamba += s_isik + m_isik
-        hedef = (0.22, 0.35, 0.31, 0.25) if ad == "banner" else (0.25, 0.37, 0.25, 0.20)
+        lamba += araba_isik(kol, san, *q["san"][:2], (0.55, 0.78, 1.0), 170) + araba_isik(kol, mac, *q["mac"][:2], (0.95, 0.72, 1.0), 120)
         s.render.resolution_x, s.render.resolution_y = q["boyut"]
-        x, y = q["insan"][:2]
+        bpy.context.view_layer.update()
+        n = [o.matrix_world @ v.co for o in insan if "Head" in o.name for v in o.data.vertices]
+        kafa = Vector((float(np.mean([v.x for v in n])), float(np.mean([v.y for v in n])), max(v.z for v in n) * 0.45 + min(v.z for v in n) * 0.55))
+        yaz(f"{ad} kafa {np.round(kafa, 2)}, tepe {max((o.matrix_world @ v.co).z for o in insan for v in o.data.vertices):.2f}")
         if ad == "banner":
-            bak(k, (0.25, -8.8, 1.12), (0.16, 0, 1.06), 40, 4.0, (x, y - 0.1, 1.2))
+            bak(k, q["kam"], (0.10, 0, 1.06), 40, 5.6, (kafa.x, kafa.y - 0.1, kafa.z))
         else:
-            kf, hl = Vector((x, y, kafa_z)), Vector((0, 9.08, 2.12))
-            yer = kf - (hl - kf).normalized() * 2.6
-            bak(k, yer, (x + 0.09, y, kafa_z - 0.13), 84, 3.5, (x, y - 0.10, kafa_z))
+            yer = kafa - (Vector((0, 9.08, 2.12)) - kafa).normalized() * 2.6
+            bak(k, yer, (kafa.x + 0.07, kafa.y, kafa.z - 0.15), 84, 3.5, (kafa.x, kafa.y - 0.10, kafa.z))
+            k.rotation_euler = (k.rotation_euler.to_matrix() @ Matrix.Rotation(math.radians(-2.5), 3, "Z")).to_euler()
         bpy.context.view_layer.update()
         sut = [o for o in kol.objects if o.name.startswith("kolon")]
-        yaz(f"{ad} çarpışma " + carpisma({"insan": insan, "kazma": kazma, "köpek": kopek, "macht": mac, "sand": san, "kolon": sut, **({"kasa": kutu_} if q["kasa"] else {})}))
+        govde_v = [o for o in kutular[ad] if o.name.startswith("vitrin") and o.type == "MESH"]
+        kasalar = [o for o in kutular[ad] if o.name.startswith("kasa")]
+        yaz(f"{ad} çarpışma " + carpisma({"insan": insan, "köpek": kopek, "macht": mac, "sand": san, "kolon": sut, "vitrin": govde_v, "kasa": kasalar}))
+        for o in huzmeler + tozlar + [q["cam"]]:
+            o.hide_viewport = True
         satir, metin = plan(k, harf, 150 if ad == "banner" else 96)
+        for o in huzmeler + tozlar + [q["cam"]]:
+            o.hide_viewport = False
         if PLAN:
             yaz(f"{ad} yerleşim\n{metin}")
-        ciz(ad, *q["boyut"], ORNEK, pus, satir, {"K": (anahtar, hedef[1]), "S": (s_isik, hedef[2]), "M": (m_isik, hedef[3])}, hedef[0])
+        ciz(ad, *q["boyut"], ORNEK, pus, satir, {"K": (anahtar, 0.25 if ad == "banner" else 0.28)}, 0.185 if ad == "banner" else 0.20, huzmeler + tozlar + [q["cam"]])
     with open(os.path.join(CIKTI, "klip_profil.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(notlar))
 

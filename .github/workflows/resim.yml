@@ -81,10 +81,10 @@ jobs:
           ITEMS: ${{ inputs.items }}
           RESIM: "1"
           SAHNE: ${{ inputs.sahne }}
-          POZLAR: FrontEnd_PickAxe_Idle_M OysterKockM_Idle_Shoulder
-          YOLDAS_POZ: DoveSlide_Pose_Sit SniffRust_Pose_Sit
-          ESYALAR: SM_SpeakersStack_Stage SM_DJ_Speaker_01 SM_Garage_TireRack_A SM_Garage_TirePile_C SM_Garage_Cabinet_A SM_Garage_Toolbox_A SM_Garage_Shelves_A SM_Garage_EngineLift_A
-          KAPLAMALAR: T_PolishedConcrete_DarkGrey T_Neo_SmoothConcrete_Dark T_Bunker_Concrete_Wall_A T_Bunker_Concrete_Ceiling_A T_Kurai_Wall_Metal_Panel_A_A T_Clean_Concrete
+          POZLAR: IdleSit_MM_02_Anim Idle_StandingLeaning_A_CMM
+          YOLDAS_POZ: DoveSlide_Pose_Sit
+          ESYALAR: SM_Garage_TireRack_A SM_Garage_TirePile_C SM_Garage_Shelves_A SM_Garage_EngineLift_A
+          KAPLAMALAR: T_PolishedConcrete_DarkGrey T_Neo_SmoothConcrete_Dark T_Bunker_Concrete_Wall_A T_Bunker_Concrete_Ceiling_A T_Clean_Concrete
           DOTNET_GCConserveMemory: "8"
           STIL: Echobreaker
           AYRINTI: ${{ inputs.profil == 'tani' && '1' || '' }}
