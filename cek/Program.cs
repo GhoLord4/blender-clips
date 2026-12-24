@@ -678,6 +678,10 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
             if (id.StartsWith("Character_", StringComparison.OrdinalIgnoreCase))
             {
                 var metin = Yaz(Yukle(tanim.PathWithoutExtension));
+                if (Ortam("STIL_LISTE", "") == "1")
+                    foreach (var v in JArray.Parse(metin).Where(x => ((string?)x["Type"] ?? "").Contains("Variant")))
+                        foreach (var l in Regex.Replace(v.ToString(Formatting.None), "\"(ObjectName|LocalizedString|Namespace|Key|Outer|Class)\":\"[^\"]*\",?", "").Chunk(1500))
+                            Not("STIL " + new string(l));
                 var b = metin.IndexOf("\"BaseCharacterParts\"", StringComparison.Ordinal);
                 var parcaAd = b < 0 ? [] : Regex.Matches(metin[b..metin.IndexOf(']', b)], "/([A-Za-z0-9_]+)\\.").Select(m => m.Groups[1].Value).Distinct().ToList();
                 Not($"{id}: parçalar {string.Join(", ", parcaAd)}");
