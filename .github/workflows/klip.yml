@@ -109,17 +109,6 @@ jobs:
         env:
           BASLIK: "Test: ${{ inputs.items }}"
         run: bash klip/post.sh at_test
-      - name: İnceleme paketi
-        if: always() && inputs.mod != 'tam'
-        run: |
-          tar -czf - $(ls -d out render/kare render/on render/*.txt *.txt 2>/dev/null) | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KANCA -out inceleme.enc
-      - uses: actions/upload-artifact@v4
-        if: always() && inputs.mod != 'tam'
-        with:
-          name: inceleme
-          path: inceleme.enc
-          retention-days: 1
-          compression-level: 0
       - name: Sahneyi kilitle
         if: inputs.mod == 'tam'
         run: openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KANCA -in render/sahne.blend -out sahne.enc
