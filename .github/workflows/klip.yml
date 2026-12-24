@@ -88,6 +88,7 @@ jobs:
           BOLGE: ${{ inputs.bolge }}
           HARITA: ${{ inputs.harita }}
           KESIF: ${{ inputs.mod == 'kesif' && '1' || '' }}
+          DOTNET_GCConserveMemory: "8"
         run: |
           set -o pipefail
           timeout 45m dotnet cek/yayin/cek.dll 2>&1 | tee cek.txt

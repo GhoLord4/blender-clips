@@ -797,27 +797,12 @@ string? AyrintiYaz(UStaticMesh mesh, FNaniteResources nr, int no)
             Not($"  {mesh.Name}: küme yok, sayfa {nr.PageStreamingStates.Length}");
             return null;
         }
-        var ust = Regex.IsMatch(mesh.Name, "rock|cliff", RegexOptions.IgnoreCase) ? 40_000 : Regex.IsMatch(mesh.Name, "tree|pine|palm|oak|alder|cypress|willow", RegexOptions.IgnoreCase) ? 170_000 : 45_000;
-        var esik = kume.Select(c => c.LODError).Distinct().OrderBy(x => x).ToList();
-        List<FCluster> Sec(float e) => kume.Where(c => c.LODError <= e && c.ParentLODError > e).ToList();
-        var secilen = Sec(esik[0]);
-        var hepsi = secilen.Sum(c => (long)c.NumTris);
-        var alt = 0;
-        var son = esik.Count - 1;
-        if (hepsi > ust)
+        var secilen = kume.Where(c => c.EdgeLength < 0f).ToList();
+        if (secilen.Count == 0) secilen = kume.Where(c => c.LODError <= 0f).ToList();
+        var ucgen = secilen.Sum(c => (long)c.TriIndices.Length);
+        if (ucgen < 60 || ucgen > 620_000)
         {
-            while (alt < son)
-            {
-                var orta = (alt + son) / 2;
-                if (Sec(esik[orta]).Sum(c => (long)c.NumTris) > ust) alt = orta + 1;
-                else son = orta;
-            }
-            secilen = Sec(esik[alt]);
-        }
-        var ucgen = secilen.Sum(c => (long)c.NumTris);
-        if (ucgen < 60)
-        {
-            Not($"  {mesh.Name}: seçim boş, küme {kume.Count}, hata {esik[0]:F4}..{esik[^1]:F4}, üst {kume.Min(c => c.ParentLODError):F4}..{kume.Max(c => c.ParentLODError):F4}");
+            Not($"  {mesh.Name}: kullanılmadı, {ucgen} üçgen, küme {kume.Count}");
             return null;
         }
         Directory.CreateDirectory(Path.Combine(cikti, "ayrinti"));
@@ -1108,11 +1093,15 @@ async Task<JObject> HaritaCek()
     var sayilar = kopyalar.GroupBy(k => k.Mesh).ToDictionary(g => g.Key, g => g.Count());
     provider.ReadNaniteData = true;
     var ayrinti = new Dictionary<string, string>();
+    var ayrintiToplam = 0L;
+    GC.Collect();
     foreach (var yol in yazicilar.Keys.Where(k => bitkiRx.IsMatch(k[(k.LastIndexOf('.') + 1)..]) && !k.Contains("Snow")).OrderByDescending(k => sayilar.GetValueOrDefault(k)).ToList())
     {
-        if (ayrinti.Count >= 26) break;
-        if (alinan[yol] is not UStaticMesh { RenderData.NaniteResources: { PageStreamingStates.Length: > 0, NumInputTriangles: > 1500 } nr } sm) continue;
-        if (AyrintiYaz(sm, nr, ayrinti.Count) is { } d) ayrinti[yol] = d;
+        if (ayrinti.Count >= 16 || ayrintiToplam > 3_400_000) break;
+        if (alinan[yol] is not UStaticMesh { RenderData.NaniteResources: { PageStreamingStates.Length: > 0, NumInputTriangles: > 1500 and < 620_000 } nr } sm) continue;
+        if (AyrintiYaz(sm, nr, ayrinti.Count) is not { } d) continue;
+        ayrinti[yol] = d;
+        ayrintiToplam += nr.NumInputTriangles;
     }
     provider.ReadNaniteData = false;
     Not($"ayrıntılı bitki ve kaya: {ayrinti.Count}");

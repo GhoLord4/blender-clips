@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kurgu as kg
 from ortak import *
 from arac import arac_isiklari, arac_kur, arac_oynat
-from harita import cim_ek, dekor_agac, harita_kur, izgara_doldur, onunu_ac, yedek_sahne, yol_cizgileri, yolu_ac, yolu_duzle, zemin_olc
+from harita import cim_ek, dekor_agac, gunesi_ac, harita_kur, izgara_doldur, onunu_ac, yedek_sahne, yol_cizgileri, yolu_ac, yolu_duzle, zemin_olc
 from sahne import efektler, isik_kur, kamera_kur, metin_kur
 
 
@@ -90,6 +90,7 @@ def kur():
     kg.gunesler(P, K)
     dekor_agac(yol, zemin, asfalt, cevre["agaclar"], kol_e)
     onunu_ac(P, poz, K, arac, yazilar, kol_e)
+    gunesi_ac(P, poz, arac, kol_e)
     cim_ek(yol, zemin, asfalt, cim, kol_c)
     yol_cizgileri(yol, kol_c)
     arac_oynat(poz, kok, sase, donen)
@@ -137,8 +138,17 @@ def ozet(dosya):
         for b in range(4):
             u, y = (b + 0.5) / 4, 1 - (a + 0.5) / 6
             hedef = kose[2].lerp(kose[1], u).lerp(kose[3].lerp(kose[0], u), y)
-            ok, _, _, _, o, _ = s.ray_cast(dg, yer, (hedef - yer).normalized())
-            adlar.append(o.data.name[:24] if ok else "gok")
+            nokta, yon = yer.copy(), (hedef - yer).normalized()
+            ad = "gok"
+            for _ in range(60):
+                ok, q, _, _, o, _ = s.ray_cast(dg, nokta, yon)
+                if not ok:
+                    break
+                if not o.hide_render and not o.data.name.startswith(("pano", "simsek")):
+                    ad = o.data.name[:24]
+                    break
+                nokta = q + yon * 0.01
+            adlar.append(ad)
         g[a] += "   " + " | ".join(adlar)
     return "\n      " + "\n      ".join(g)
 

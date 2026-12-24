@@ -693,3 +693,42 @@ def onunu_ac(P, poz, K, arac, yazilar, kol_e):
     for ad in sil:
         bpy.data.objects.remove(bpy.data.objects[ad])
     yaz(f"kameranın önünden kaldırılan parça: {len(sil)}")
+
+
+def gunesi_ac(P, poz, arac, kol_e):
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    s = bpy.context.scene
+    esya = {o.name for o in kol_e.objects}
+    sil, golgede = set(), []
+    for p in P:
+        i = (p["k0"] + p["k1"]) // 2
+        noktalar = [Vector((poz["x"][k] + dx, poz["y"][k] + dy, poz["z"][k] + dz)) for k in (p["k0"], i, p["k1"] - 1) for dx, dy, dz in ((0, 0, 1.6), (2.2, 0, 0.7), (-2.2, 0, 0.7), (0, 2.2, 0.4), (0, -2.2, 0.4))]
+
+        def engel(az):
+            e = math.radians(p["yuk"])
+            yon = Vector((math.cos(az) * math.cos(e), math.sin(az) * math.cos(e), math.sin(e)))
+            bulunan, kapali = set(), 0
+            for n in noktalar:
+                a = n.copy()
+                for _ in range(40):
+                    ok, yer, _, _, o, _ = s.ray_cast(dg, a, yon, distance=400)
+                    if not ok:
+                        break
+                    if o.name in esya:
+                        bulunan.add(o.name)
+                    elif o.name.startswith(("arazi", "yedek", "vista")):
+                        kapali += 1
+                        break
+                    a = yer + yon * 0.02
+            return kapali * 50 + len(bulunan), kapali, bulunan
+
+        secenek = [(engel(p["gun_az"] + math.radians(d)), abs(d), d) for d in (0, -20, 20, -40, 40, -100, 100)]
+        (_, kapali, bulunan), _, d = min(secenek, key=lambda x: (x[0][0] + x[1] * 0.08, x[1]))
+        p["gun_az"] += math.radians(d)
+        sil |= bulunan
+        if kapali:
+            golgede.append(p["ad"])
+    for ad in sil:
+        bpy.data.objects.remove(bpy.data.objects[ad])
+    yaz(f"güneşi kapattığı için kaldırılan parça: {len(sil)}, arazi gölgesinde kalan çekim: {', '.join(golgede) or 'yok'}")
