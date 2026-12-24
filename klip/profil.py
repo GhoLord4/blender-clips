@@ -49,7 +49,7 @@ def kemikler(iskelet, poz=None):
     for ad, ust, *k in iskelet:
         if poz and ad in poz:
             k = poz[ad]
-        yerel = birim(k[0:4], k[4:7], k[7:10])
+        yerel = k if isinstance(k, np.ndarray) else birim(k[0:4], k[4:7], k[7:10])
         dunya = sira[ust] @ yerel if ust >= 0 else yerel
         sira.append(dunya)
         d[ad] = dunya
@@ -175,38 +175,59 @@ def esya_malzeme(j, depo, isik=4.0):
     return m
 
 
-GOVDE_KEMIK = re.compile(r"^(spine|neck|head$|shoulder|scapula|elbow|wrist|ball|toe|thigh|knee|ankle)")
+def eksen_don(eksen, derece):
+    c, n = math.cos(math.radians(derece)), math.sin(math.radians(derece))
+    m = np.eye(4)
+    if eksen == "x":
+        m[1:3, 1:3] = ((c, -n), (n, c))
+    else:
+        m[:2, :2] = ((c, -n), (n, c))
+    return m
 
 
-def poz_uydur(iskelet, poz):
-    yeni, oran = {}, {}
-    for ad, ust, *k in iskelet:
-        a = poz.get(ad)
-        if not a:
+def bukum(iskelet, poz, isler):
+    ust = {ad: (iskelet[u][0] if u >= 0 else None) for ad, u, *_ in iskelet}
+    poz = dict(poz)
+    for ad, r in isler:
+        if ad not in ust:
             continue
-        u, v = np.linalg.norm(k[4:7]), np.linalg.norm(a[4:7])
-        yer = list(k[4:7])
-        if ad in ("root", "pelvis"):
-            yer = list(a[4:7])
-        elif u > 0.5 and GOVDE_KEMIK.search(ad):
-            oran[ad] = v / u
-            if 0.7 < v / u < 1.4:
-                yer = list(a[4:7])
-        yeni[ad] = list(a[:4]) + yer + list(k[7:10])
-    puan = float(np.mean([abs(math.log(max(x, 0.01))) for x in oran.values()]))
-    d = kemikler(iskelet, yeni)
-    pati = {k: round(float(d[k][2, 3]), 1) for k in d if re.match(r"(ball|toe_tip)_(fr|bk)_", k)}
-    yaz(f"  yoldaş uyumu {puan:.3f} " + " ".join(f"{k}:{v:.2f}" for k, v in oran.items() if k.endswith("_l") or "_" not in k or k[-1].isdigit()) + f" patiler {pati}")
-    yeni["_puan"] = puan
-    return yeni
+        d = kemikler(iskelet, poz)
+        w = d[ad].copy()
+        w[:3, :3] = r[:3, :3] @ w[:3, :3]
+        poz[ad] = np.linalg.inv(d[ust[ad]]) @ w if ust[ad] else w
+    return poz
 
 
-def canli_kur(parcalar, poz, veri, kol, isik=4.0, goz=None):
+def kafa_cevir(derece):
+    def yap(iskelet, poz):
+        return bukum(iskelet, poz, [("neck_01", eksen_don("z", -derece * 0.35)), ("head", eksen_don("z", -derece * 0.65))])
+    return yap
+
+
+def otur(iskelet, poz):
+    boy = {ad: list(k[4:7]) for ad, ust, *k in iskelet}
+    temel = {ad: list(poz[ad][:4]) + (list(poz[ad][4:7]) if ad in ("root", "pelvis") else boy[ad]) + [1, 1, 1] for ad in boy if ad in poz}
+
+    def dene(t):
+        r, g = eksen_don("x", -t), eksen_don("x", t)
+        p = bukum(iskelet, temel, [("pelvis", r)] + [(f"{k}_{y}", g) for k in ("thigh_bk", "shoulder_fr") for y in "lr"] + [("neck_01", g), ("tail_01", g)])
+        w = kemikler(iskelet, p)
+        z = lambda k: float(np.mean([w[f"{k}_{y}"][2, 3] for y in "lr"]))
+        return p, z("ball_fr") - z("ball_bk"), w
+    a, b = -10.0, 40.0
+    for _ in range(18):
+        c = (a + b) / 2
+        a, b = (c, b) if dene(c)[1] > 0 else (a, c)
+    p, fark, w = dene((a + b) / 2)
+    yaz(f"  köpek öne eğim {(a + b) / 2:.1f}°, pati farkı {fark:.2f} cm, " + " ".join(f"{k}:{np.round(w[k][:3, 3]).astype(int).tolist()}" for k in ("pelvis", "neck_01", "head", "shoulder_fr_l", "elbow_fr_l", "wrist_fr_l", "ball_fr_l", "knee_bk_l", "ball_bk_l", "tail_01")))
+    return p
+
+
+def canli_kur(parcalar, ham, veri, kol, isik=4.0, goz=None, uydur=None):
     depo, hepsi, gizli = {}, [], 0
     el = None
     for p in parcalar:
-        if goz:
-            poz = min((poz_uydur(p["iskelet"], x) for x in poz), key=lambda x: x["_puan"])
+        poz = uydur(p["iskelet"], ham) if uydur else ham
         ref, dunya = kemikler(p["iskelet"]), kemikler(p["iskelet"], poz)
         sapma = {k: C @ dunya[k] @ np.linalg.inv(ref[k]) @ CT for k in ref}
         silah = poz.get("_silah")
@@ -224,11 +245,6 @@ def canli_kur(parcalar, poz, veri, kol, isik=4.0, goz=None):
             yuvalari_boya(o, p["yuvalar"], bul)
             if goz:
                 goz_ayikla(o, goz)
-            g = o.vertex_groups.get("head")
-            if g:
-                n = [v.co for v in o.data.vertices for q in v.groups if q.group == g.index and q.weight > 0.6]
-                if n:
-                    yaz(f"  {o.name[:30]}: kafa noktaları {np.round(np.mean(n, 0), 2)}, kafa kemiği {np.round((C @ ref['head'])[:3, 3], 2)}")
             gizli += agirlastir(o, sapma)
             hepsi.append(o)
     a, b = sinir(hepsi)
@@ -384,14 +400,17 @@ def araba_kur(p, veri, kol, direksiyon=0.0):
     t = p["teker_model"]
     ham = model_al(t, kol)
     a, b = sinir(ham)
-    tasi(ham, Matrix.Translation(-Vector((a + b) / 2)))
+    tasi(ham, Matrix.Translation((-(a[0] + b[0]) / 2, 0, -(a[2] + b[2]) / 2)))
+    kay = (a[1] + b[1]) / 2
     for o in ham:
         yuvalari_boya(o, t["yuvalar"], lambda y: arac_malzeme(y["malzeme"], y["yuva"], bilgi, None, True, depo))
         yaz("  lastik ayrımı: %s, oran %.2f" % lastik_ayir(o.data))
     ic = np.concatenate([np.array([v.co for v in o.data.vertices]) for o in ham])
     r0 = (b[2] - a[2]) / 2
-    dis = float(ic[np.hypot(ic[:, 0], ic[:, 2]) < r0 * 0.55, 1].mean())
+    dis = float(ic[np.hypot(ic[:, 0], ic[:, 2]) < r0 * 0.55, 1].mean()) - kay
     tekerler, alt, adet = [], {}, len(ham)
+    yaz(f"  teker modeli: yarıçap {r0:.3f}, en {b[1] - a[1]:.3f}, yan kayma {kay:.3f}, dış yüz {dis:+.3f}")
+    gv = np.concatenate([np.array([v.co for v in o.data.vertices]) for o in govde])
     for s in g["soketler"]:
         e = re.fullmatch(r"Socket_([FB])([LR])_Wheel", s["ad"])
         if not e:
@@ -400,6 +419,13 @@ def araba_kur(p, veri, kol, direksiyon=0.0):
         merkez = Vector((yer[0] * 0.01, -yer[1] * 0.01, yer[2] * 0.01))
         sol = merkez.y > 0
         cevir = Matrix.Rotation(math.pi, 4, "Z") if (dis > 0) != sol else Matrix()
+        r = r0 * s["boy"][0]
+        dis_y = abs(merkez.y) + s["boy"][1] * ((b[1] - a[1]) / 2 + kay * (1 if dis > 0 else -1))
+        k = gv[(np.abs(gv[:, 0] - merkez.x) < r * 1.15) & (gv[:, 1] * merkez.y > 0) & (gv[:, 2] > merkez.z - r * 0.2)]
+        kemer = float(np.abs(k[:, 1]).max()) if len(k) else dis_y
+        ice = min(0.03, max(0.0, dis_y - kemer + 0.004))
+        merkez.y -= math.copysign(ice, merkez.y)
+        yaz(f"  {s['ad']}: lastik dışı {dis_y:.3f}, çamurluk {kemer:.3f}, içe {ice:.3f}")
         don = Matrix.Rotation(math.radians(direksiyon if e.group(1) == "F" else 0), 4, "Z")
         egik = Matrix.Rotation(0.4 + 0.9 * len(tekerler), 4, "Y")
         olcu = Matrix.Diagonal((s["boy"][0], s["boy"][1], s["boy"][2], 1))
@@ -433,12 +459,6 @@ def araba_kur(p, veri, kol, direksiyon=0.0):
     govde_v = np.concatenate([np.array([v.co for v in o.data.vertices]) for o in govde])
     a, b = sinir(hepsi)
     yaz(f"{p['kimlik']}: {b[0] - a[0]:.2f} x {b[1] - a[1]:.2f} x {b[2] - a[2]:.2f} m, eğim {math.degrees(egim):.2f}°, yere değme {[round(x, 3) for x in derin]}, gövde altı {govde_v[:, 2].min():.2f}")
-    for no in range(0, len(tekerler), adet):
-        ta, tb = sinir(tekerler[no:no + adet])
-        yan = 1 if ta[1] + tb[1] > 0 else -1
-        ust = govde_v[(govde_v[:, 0] > ta[0]) & (govde_v[:, 0] < tb[0]) & (govde_v[:, 2] > tb[2]) & (govde_v[:, 1] * yan > 0)]
-        kemer = govde_v[(np.abs(govde_v[:, 0] - (ta[0] + tb[0]) / 2) < 0.12) & (np.abs(govde_v[:, 1]) > max(abs(ta[1]), abs(tb[1])) - 0.12) & (govde_v[:, 1] * yan > 0) & (govde_v[:, 2] > 0.35)]
-        yaz(f"  teker {no}: çap {tb[2] - ta[2]:.3f}, üstü {tb[2]:.3f}, çamurluk {kemer[:, 2].min() if len(kemer) else 0:.3f}, çamurluk dışı {np.abs(ust[:, 1]).max() if len(ust) else 0:.3f}, lastik dışı {max(abs(ta[1]), abs(tb[1])):.3f}")
     return hepsi
 
 
@@ -797,6 +817,7 @@ def ciz(ad, gen, yuk, ornek, pus):
     r.resolution_percentage, c.samples, v.exposure = 25, 16, 0.0
     r.filepath = os.path.join(CIKTI, "deneme.png")
     bpy.ops.render.render(write_still=True)
+    tablo = izgara(r.filepath)
     im = bpy.data.images.load(r.filepath)
     p = np.empty(im.size[0] * im.size[1] * 4, dtype=np.float32)
     im.pixels.foreach_get(p)
@@ -806,7 +827,9 @@ def ciz(ad, gen, yuk, ornek, pus):
     h, w = p.shape
     orta = p[int(h * 0.15):int(h * 0.85), int(w * 0.30):int(w * 0.70)]
     v.exposure = float(np.clip(math.log2(0.30 / max(0.02, float(orta.mean()))) * 1.1, -1.4, 1.4))
-    yaz(f"{ad}: parlaklık {p.mean():.3f}, orta {orta.mean():.3f}, patlayan %{100 * (p > 0.97).mean():.1f}, pozlama {v.exposure:+.2f}")
+    yaz(f"{ad}: parlaklık {p.mean():.3f}, orta {orta.mean():.3f}, patlayan %{100 * (p > 0.97).mean():.1f}, pozlama {v.exposure:+.2f}\n{tablo}")
+    if PLAN:
+        return
     r.resolution_percentage, c.samples = 100, ornek
     r.filepath = os.path.join(CIKTI, f"{ad}.png")
     t0 = time.time()
@@ -836,22 +859,25 @@ def ana():
         veri = json.load(f)
     kol, kol_k = koleksiyon("garaj"), koleksiyon("oyuncular")
     kr, yd = veri["karakter"], veri["yoldas"]
-    insan, el = canli_kur(kr["parcalar"], kr["pozlar"]["FrontEnd_PickAxe_Idle_M@0.1"], veri, kol_k)
-    m = yere_koy(insan, 0, 0, 0, -0.004)
-    kazma = model_al(veri["kazma"], kol_k)
-    depo = {}
-    for o in kazma:
-        yuvalari_boya(o, veri["kazma"]["yuvalar"], lambda y: esya_malzeme(veri["malzemeler"].get(y["malzeme"]) or {}, depo, 5.0))
-    tasi(kazma, m @ Matrix(el.tolist()))
-    a, b = sinir(kazma)
-    yaz(f"kazma {np.round(a, 2)} … {np.round(b, 2)}")
-    kopek, _ = canli_kur([yd], list(yd["pozlar"].values()), veri, kol_k, 3.0, "BodyAccExtra")
+    kisiler = {}
+    for ad, an, uydur in (("banner", "0.1", None), ("pfp", "0.5", kafa_cevir(21))):
+        insan, el = canli_kur(kr["parcalar"], kr["pozlar"][f"FrontEnd_PickAxe_Idle_M@{an}"], veri, kol_k, uydur=uydur)
+        m = yere_koy(insan, 0, 0, 0, -0.004)
+        kazma = model_al(veri["kazma"], kol_k)
+        depo = {}
+        for o in kazma:
+            yuvalari_boya(o, veri["kazma"]["yuvalar"], lambda y: esya_malzeme(veri["malzemeler"].get(y["malzeme"]) or {}, depo, 5.0))
+        tasi(kazma, m @ Matrix(el.tolist()))
+        a, b = sinir(kazma)
+        yaz(f"  {ad} kazma {np.round(a, 2)} … {np.round(b, 2)}, el {np.round((m @ Matrix(el.tolist())).translation, 2)}")
+        kisiler[ad] = (insan, kazma)
+    kopek, _ = canli_kur([yd], yd["pozlar"]["DoveSlide_Pose_Sit"], veri, kol_k, 3.0, "BodyAccExtra", otur)
     yere_koy(kopek, 0, 0, 0, -0.003)
     pati_duzelt(kopek)
     arabalar = {p["kimlik"]: araba_kur(p, veri, kol_k, -9 if p["kimlik"].endswith("Macht") else 10) for p in veri["arabalar"]}
     yaz("araçlar kuruldu")
     garaj(veri, kol)
-    kutu_ = kasa(0.62, 0.02, 0.60, 0.52, 0.98, kol)
+    kutu_ = kasa(0.50, 0.22, 0.60, 0.54, 0.74, kol)
     isiklar(kol)
     yaz("mekân kuruldu")
     ayar()
@@ -865,18 +891,21 @@ def ana():
     pus = pus_malzeme(9.0, 40.0)
     os.makedirs(CIKTI, exist_ok=True)
     mac, san = arabalar["CarBody_Macht"], arabalar["CarBody_SandTote"]
-    kafa = sinir([o for o in insan if "Head" in o.name] or insan)
+    kafa = sinir([o for o in kisiler["pfp"][0] if "Head" in o.name] or kisiler["pfp"][0])
     kafa_z = float(kafa[0][2] * 0.4 + kafa[1][2] * 0.6)
     yaz(f"kafa {np.round(kafa[0], 2)} … {np.round(kafa[1], 2)}")
-    harf = {"K": {o.name for o in insan}, "P": {o.name for o in kazma}, "D": {o.name for o in kopek}, "M": {o.name for o in mac}, "S": {o.name for o in san}}
+    harf = {"K": {o.name for k_ in kisiler.values() for o in k_[0]}, "P": {o.name for k_ in kisiler.values() for o in k_[1]}, "D": {o.name for o in kopek}, "M": {o.name for o in mac}, "S": {o.name for o in san}}
     isler = {
-        "banner": dict(boyut=(2040, 720), insan=(0.12, 0.0, 6), kopek=(0.98, -0.30, -14, 0.0), san=(-3.10, 1.85, -58), mac=(3.35, 1.60, -124), kasa=False),
-        "pfp": dict(boyut=(1200, 1200), insan=(0.0, 0.0, -8), kopek=(0.62, 0.02, -16, 0.985), san=(-1.65, 5.3, -80), mac=(1.75, 5.2, -101), kasa=True),
+        "banner": dict(boyut=(2040, 720), insan=(0.14, -1.0, 6), kopek=(0.92, -1.20, -14, 0.0), san=(-3.10, 1.85, -58), mac=(3.35, 1.60, -124), kasa=False),
+        "pfp": dict(boyut=(1200, 1200), insan=(-0.05, 0.0, -30), kopek=(0.43, 0.20, -18, 0.745), san=(-1.65, 5.3, -80), mac=(1.75, 5.2, -101), kasa=True),
     }
     lamba = []
     for ad, q in isler.items():
         if IS not in ("hepsi", ad):
             continue
+        insan, kazma = kisiler[ad]
+        for a, (u, w) in kisiler.items():
+            goster(u + w, a == ad)
         yerlestir(insan + kazma, *q["insan"])
         yerlestir(kopek, *q["kopek"])
         yerlestir(mac, *q["mac"])
@@ -891,14 +920,13 @@ def ana():
             bak(k, (0.25, -8.8, 1.12), (0.16, 0, 1.06), 40, 4.0, (x, y - 0.1, 1.2))
         else:
             kf, hl = Vector((x, y, kafa_z)), Vector((0, 9.08, 2.12))
-            yer = kf - (hl - kf).normalized() * 3.5
-            bak(k, yer, (x + 0.07, y, kafa_z - 0.17), 72, 2.8, (x, y - 0.12, kafa_z))
+            yer = kf - (hl - kf).normalized() * 2.6
+            bak(k, yer, (x + 0.09, y, kafa_z - 0.13), 84, 3.5, (x, y - 0.10, kafa_z))
         bpy.context.view_layer.update()
         sut = [o for o in kol.objects if o.name.startswith("kolon")]
         yaz(f"{ad} çarpışma " + carpisma({"insan": insan, "kazma": kazma, "köpek": kopek, "macht": mac, "sand": san, "kolon": sut, **({"kasa": kutu_} if q["kasa"] else {})}))
         yaz(f"{ad} yerleşim\n" + plan(k, harf, 150 if ad == "banner" else 96))
-        if not PLAN:
-            ciz(ad, *q["boyut"], ORNEK, pus)
+        ciz(ad, *q["boyut"], ORNEK, pus)
     with open(os.path.join(CIKTI, "klip_profil.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(notlar))
 
