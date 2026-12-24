@@ -196,8 +196,12 @@ def canli_kur(parcalar, poz, veri, kol, isik=4.0, goz=None):
             poz = poz_uydur(p["iskelet"], poz)
         ref, dunya = kemikler(p["iskelet"]), kemikler(p["iskelet"], poz)
         sapma = {k: C @ dunya[k] @ np.linalg.inv(ref[k]) @ CT for k in ref}
-        if "weapon_r" in dunya:
-            el = C @ dunya["weapon_r"] @ CT
+        silah = poz.get("_silah")
+        if silah and silah["ust"] in dunya and len(dunya) > 120:
+            el = dunya[silah["ust"]]
+            for x in silah["zincir"]:
+                el = el @ birim(x[0:4], x[4:7], x[7:10])
+            el = C @ el @ CT
         for o in model_al(p, kol):
             def bul(y):
                 j = veri["malzemeler"].get(y["malzeme"]) or {}

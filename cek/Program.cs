@@ -631,6 +631,18 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
             q.Normalize();
             o[r.FinalRefBoneInfo[i].Name.Text] = new JArray(q.X, q.Y, q.Z, q.W, t.X, t.Y, t.Z, s.X, s.Y, s.Z);
         }
+        if (r.FinalNameToIndexMap.TryGetValue("weapon_r", out var el))
+        {
+            var zincir = new JArray();
+            while (el >= 0 && !hedef.ReferenceSkeleton.FinalNameToIndexMap.ContainsKey(r.FinalRefBoneInfo[el].Name.Text))
+            {
+                var b = r.FinalRefBonePose[el];
+                zincir.Insert(0, o[r.FinalRefBoneInfo[el].Name.Text]?.DeepClone() ?? new JArray(b.Rotation.X, b.Rotation.Y, b.Rotation.Z, b.Rotation.W, b.Translation.X, b.Translation.Y, b.Translation.Z, b.Scale3D.X, b.Scale3D.Y, b.Scale3D.Z));
+                el = r.FinalRefBoneInfo[el].ParentIndex;
+            }
+            if (el >= 0) o["_silah"] = new JObject { ["ust"] = r.FinalRefBoneInfo[el].Name.Text, ["zincir"] = zincir };
+            Not($"  weapon_r → {(el >= 0 ? r.FinalRefBoneInfo[el].Name.Text : "yok")}, {zincir.Count} kemik {zincir.ToString(Formatting.None)}");
+        }
         o["_kare"] = c.NumFrames;
         o["_ek"] = c.IsAdditive;
         return o;
