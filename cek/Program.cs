@@ -12,6 +12,7 @@ using CUE4Parse.FileProvider.Vfs;
 using CUE4Parse.MappingsProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.Actor;
+using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.Component;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
 using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
@@ -551,17 +552,14 @@ JArray Soketler(UObject mesh)
     if (sk.Skeleton.TryLoad<USkeleton>(out var iskelet)) ptrler.AddRange(iskelet.Sockets);
     foreach (var p in ptrler)
     {
-        if (p.Load() is not { } s) continue;
-        var yer = s.GetOrDefault("RelativeLocation", FVector.ZeroVector);
-        var don = s.GetOrDefault("RelativeRotation", FRotator.ZeroRotator);
-        var boy = s.GetOrDefault("RelativeScale", FVector.OneVector);
+        if (p.Load() is not USkeletalMeshSocket s) continue;
         dizi.Add(new JObject
         {
-            ["ad"] = s.GetOrDefault("SocketName", default(FName)).Text,
-            ["kemik"] = s.GetOrDefault("BoneName", default(FName)).Text,
-            ["yer"] = new JArray(yer.X, yer.Y, yer.Z),
-            ["don"] = new JArray(don.Pitch, don.Yaw, don.Roll),
-            ["boy"] = new JArray(boy.X, boy.Y, boy.Z)
+            ["ad"] = s.SocketName.Text,
+            ["kemik"] = s.BoneName.Text,
+            ["yer"] = new JArray(s.RelativeLocation.X, s.RelativeLocation.Y, s.RelativeLocation.Z),
+            ["don"] = new JArray(s.RelativeRotation.Pitch, s.RelativeRotation.Yaw, s.RelativeRotation.Roll),
+            ["boy"] = new JArray(s.RelativeScale.X, s.RelativeScale.Y, s.RelativeScale.Z)
         });
     }
     return dizi;
