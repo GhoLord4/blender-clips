@@ -628,6 +628,7 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
             if (hedef.ReferenceSkeleton.FinalNameToIndexMap.TryGetValue(r.FinalRefBoneInfo[i].Name.Text, out var h)) b = hedef.ReferenceSkeleton.FinalRefBonePose[h];
             var (q, t, s) = (b.Rotation, b.Translation, b.Scale3D);
             c.Tracks[i].GetBoneTransform(kare, c.NumFrames, ref q, ref t, ref s);
+            q.Normalize();
             o[r.FinalRefBoneInfo[i].Name.Text] = new JArray(q.X, q.Y, q.Z, q.W, t.X, t.Y, t.Z, s.X, s.Y, s.Z);
         }
         o["_kare"] = c.NumFrames;
@@ -643,8 +644,13 @@ async Task SahneCek(List<string> kimlikler, List<string> pozlar, List<string> yo
         {
             var t = r.FinalRefBonePose[i];
             if (poz[r.FinalRefBoneInfo[i].Name.Text] is JArray a)
-                t = new FTransform(new FQuat((float)a[0], (float)a[1], (float)a[2], (float)a[3]), new FVector((float)a[4], (float)a[5], (float)a[6]), new FVector((float)a[7], (float)a[8], (float)a[9]));
+            {
+                var q = new FQuat((float)a[0], (float)a[1], (float)a[2], (float)a[3]);
+                q.Normalize();
+                t = new FTransform(q, new FVector((float)a[4], (float)a[5], (float)a[6]), new FVector((float)a[7], (float)a[8], (float)a[9]));
+            }
             dunya[i] = r.FinalRefBoneInfo[i].ParentIndex >= 0 ? t * dunya[r.FinalRefBoneInfo[i].ParentIndex] : t;
+            dunya[i].Rotation.Normalize();
         }
         Not($"POZ {ad} kare={poz["_kare"]} ek={poz["_ek"]} " + string.Join(" ", kemikler.Select(k => r.FinalNameToIndexMap.TryGetValue(k, out var i) ? $"{k}:{dunya[i].Translation.X:F0},{dunya[i].Translation.Y:F0},{dunya[i].Translation.Z:F0}" : $"{k}:-")));
     }
