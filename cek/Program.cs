@@ -12,6 +12,7 @@ using CUE4Parse.FileProvider.Vfs;
 using CUE4Parse.MappingsProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.Actor;
+using CUE4Parse.UE4.Assets.Exports.Component;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
 using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
@@ -270,6 +271,8 @@ var secenek = new ExportOptions(
     exportMorphTargets: false);
 
 var dokular = new ConcurrentDictionary<string, Lazy<string>>();
+var dokuHata = new ConcurrentDictionary<string, int>();
+var cizmeRx = new Regex("shadow_?proxy|_FX|flames|smoke|graybox|_proto_|collision|hemicylinder|corona|glow|lightcone|occlu|bugs|splinetest|^cube$|^plane$|^sphere$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 string? DokuYaz(UTexture t, int boy, bool alfa)
 {
     var anahtar = $"{t.GetPathName()}|{boy}|{alfa}";
@@ -282,28 +285,21 @@ string DokuCoz(UTexture t, int boy, bool alfa, string anahtar)
     try
     {
         var c = t.Decode(boy, secenek);
-        if (c is null) return "";
+        if (c is null)
+        {
+            var pd = t.PlatformData;
+            dokuHata.AddOrUpdate($"mip yok: {t.GetType().Name} {pd.SizeX} mip {pd.Mips.Length} vt {pd.VTData is not null} {pd.PixelFormat}", 1, (_, n) => n + 1);
+            return "";
+        }
         using var bmp = c.ToSkBitmap();
         var ad = $"doku/{Regex.Replace(t.Name, "[^A-Za-z0-9_]", "_")}_{(uint)StableHash(anahtar):x8}.{(alfa ? "png" : "jpg")}";
-        if (kesif && boy == 1024)
-        {
-            var top = new double[4];
-            var n = 0;
-            for (var y = 0; y < bmp.Height; y += 8)
-                for (var x = 0; x < bmp.Width; x += 8)
-                {
-                    var c2 = bmp.GetPixel(x, y);
-                    top[0] += c2.Red; top[1] += c2.Green; top[2] += c2.Blue; top[3] += c2.Alpha;
-                    n++;
-                }
-            Not($"KANAL {t.Name} {bmp.Width} R{top[0] / n:F0} G{top[1] / n:F0} B{top[2] / n:F0} A{top[3] / n:F0} {t.CompressionSettings} srgb={t.SRGB}");
-        }
         using var d = bmp.Encode(alfa ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Jpeg, 93);
         File.WriteAllBytes(Path.Combine(cikti, ad), d.ToArray());
         return ad;
     }
-    catch
+    catch (Exception e)
     {
+        dokuHata.AddOrUpdate($"{e.GetType().Name}: {e.Message[..Math.Min(90, e.Message.Length)]}", 1, (_, n) => n + 1);
         return "";
     }
 }
@@ -374,7 +370,7 @@ JArray Yuvalar(UObject mesh)
     foreach (var (ad, ptr) in yuva)
     {
         var yol = "";
-        if (ptr is { IsNull: false } && ptr.TryLoad<UMaterialInterface>(out var m)) yol = m.GetPathName();
+        if (ptr is { IsNull: false } && ptr.TryLoad<UMaterialInterface>(out var m)) yol = Ana(m).GetPathName();
         dizi.Add(new JObject { ["ad"] = ptr is { IsNull: false } ? ptr.Name : ad ?? "", ["yuva"] = ad ?? "", ["malzeme"] = yol });
     }
     return dizi;
@@ -587,6 +583,82 @@ void Kesfet(List<(string Ad, FVector Yer)> bolgeler, FVector merkez, GameFile du
     foreach (var x in liste.OrderByDescending(x => x.Contains("ICINDE")).ThenBy(x => x).Take(12)) Not(x);
 }
 
+UMaterialInterface Ana(UMaterialInterface m)
+{
+    while (m is UMaterialInstanceDynamic d && d.Parent is { IsNull: false } u && u.TryLoad<UMaterialInterface>(out var ust)) m = ust;
+    return m;
+}
+
+JArray AraziYaz(ULevel seviye, FVector merkez, float yaricap)
+{
+    var liste = new JArray();
+    var katmanlar = new Dictionary<string, long>();
+    var toplam = 0;
+    var ucgen = 0L;
+    var hatalar = new List<string>();
+    foreach (var ptr in seviye.Actors)
+    {
+        if (ptr is null || ptr.IsNull || ptr.ResolvedObject?.Class?.Name.Text is not ("LandscapeStreamingProxy" or "Landscape")) continue;
+        if (ptr.Load() is not ALandscapeProxy vekil) continue;
+        var kok = vekil.GetOrDefault<FPackageIndex?>("RootComponent")?.Load<USceneComponent>()?.GetRelativeTransform() ?? FTransform.Identity;
+        foreach (var cp in vekil.LandscapeComponents)
+        {
+            if (cp.Load<ULandscapeComponent>() is not { } parca) continue;
+            toplam++;
+            var kose = kok.TransformPosition(parca.RelativeLocation);
+            var boy = parca.ComponentSizeQuads * kok.Scale3D.X;
+            var dx = Math.Max(0, Math.Max(kose.X - merkez.X, merkez.X - kose.X - boy));
+            var dy = Math.Max(0, Math.Max(kose.Y - merkez.Y, merkez.Y - kose.Y - boy));
+            if (dx * dx + dy * dy > yaricap * yaricap * 7f) continue;
+            try
+            {
+                using var dto = new LandscapeMeshDto(parca, secenek);
+                var lod = dto.LODs[0];
+                var ad = $"arazi/{liste.Count}.bin";
+                Directory.CreateDirectory(Path.Combine(cikti, "arazi"));
+                using var yaz = new BinaryWriter(File.Create(Path.Combine(cikti, ad)));
+                yaz.Write(lod.Vertices.Length);
+                yaz.Write(lod.Indices.Length);
+                var renkler = lod.VertexColors ?? [];
+                yaz.Write(renkler.Length);
+                foreach (var v in lod.Vertices)
+                {
+                    var p = kok.TransformPosition(v.Position);
+                    yaz.Write((p.X - merkez.X) * 0.01f);
+                    yaz.Write((merkez.Y - p.Y) * 0.01f);
+                    yaz.Write(p.Z * 0.01f);
+                }
+                for (var i = 0; i + 2 < lod.Indices.Length; i += 3)
+                {
+                    yaz.Write((int)lod.Indices[i]);
+                    yaz.Write((int)lod.Indices[i + 2]);
+                    yaz.Write((int)lod.Indices[i + 1]);
+                }
+                var adlar = new JArray();
+                foreach (var k in renkler)
+                {
+                    adlar.Add(k.Name);
+                    foreach (var c in k.Colors)
+                    {
+                        yaz.Write(c.R);
+                        katmanlar[k.Name] = katmanlar.GetValueOrDefault(k.Name) + c.R;
+                    }
+                }
+                ucgen += lod.Indices.Length / 3;
+                liste.Add(new JObject { ["dosya"] = ad, ["katman"] = adlar });
+            }
+            catch (Exception e)
+            {
+                hatalar.Add(e.GetType().Name + ": " + e.Message);
+            }
+        }
+    }
+    Not($"arazi: {liste.Count}/{toplam} parça, {ucgen} üçgen, hata {hatalar.Count} {string.Join(" | ", hatalar.Distinct().Take(3))}");
+    var hep = Math.Max(1, katmanlar.Values.Sum());
+    Not("arazi katmanları: " + string.Join(", ", katmanlar.OrderByDescending(x => x.Value).Select(x => $"{x.Key} %{x.Value * 100 / hep}")));
+    return liste;
+}
+
 async Task<JObject> HaritaCek()
 {
     var bolgeler = BolgeListesi();
@@ -663,7 +735,7 @@ async Task<JObject> HaritaCek()
         foreach (var ap in ws?.PersistentLevel.Load<ULevel>()?.Actors ?? [])
         {
             if (ap is null || ap.IsNull || ap.ResolvedObject?.Class?.Name.Text != "CompiledSection" || ap.Load() is not { } aktor) continue;
-            var kokT = aktor.GetOrDefault<FPackageIndex?>("RootComponent")?.Load<CUE4Parse.UE4.Assets.Exports.Component.USceneComponent>()?.GetRelativeTransform() ?? FTransform.Identity;
+            var kokT = aktor.GetOrDefault<FPackageIndex?>("RootComponent")?.Load<USceneComponent>()?.GetRelativeTransform() ?? FTransform.Identity;
             foreach (var mp in aktor.GetOrDefault<FPackageIndex[]>("MeshComponents", []))
             {
                 if (mp.Load<UStaticMeshComponent>() is not { } mc || mc.GetLoadedStaticMesh() is not { RenderData.Bounds: { } sinir } mesh) continue;
@@ -675,37 +747,16 @@ async Task<JObject> HaritaCek()
             }
         }
     }
-    var arazi_ = bolumler.Where(b => b.Uzak <= yaricap * 2.6f).OrderBy(b => b.Uzak).ToList();
-    Not($"arazi bölümü: {bolumler.Count}, yakındaki {arazi_.Count}, üçgen {arazi_.Sum(b => (long)b.Mesh.RenderData!.LODs![0].Sections.Sum(s => s.NumTriangles))}");
-    foreach (var b in arazi_)
-        ozel.Add((new StaticMeshExporter(b.Mesh), b.T, "arazi", new JArray()));
-    if (kesif)
-        foreach (var b in arazi_.Take(2))
-        {
-            Not($"BOLUM {b.Aktor.Name} {b.T.Translation.X:F0};{b.T.Translation.Y:F0};{b.T.Translation.Z:F0} kutu {b.Mesh.RenderData!.Bounds!.BoxExtent.X:F0};{b.Mesh.RenderData.Bounds.BoxExtent.Y:F0} uv {b.Mesh.RenderData.LODs![0].VertexBuffer?.NumTexCoords} renkli {b.Mesh.RenderData.LODs[0].ColorVertexBuffer?.Data?.Length}");
-            var j = Yaz(b.Aktor);
-            Not("   AKTOR " + j[..Math.Min(j.Length, 6000)]);
-            if (b.Aktor.GetOrDefault<FPackageIndex?>("MaterialInstance")?.Load<UMaterialInterface>() is { } mi)
-            {
-                var mp = new CMaterialParams2();
-                mi.GetParams(mp, EMaterialDepth.AllLayersNoRef);
-                Not("   DOKU " + string.Join(" | ", mp.Textures.Select(x => $"{x.Key}={(x.Value as FPackageIndex)?.Name}")));
-                Not("   RENK " + string.Join(" | ", mp.Colors.Select(x => $"{x.Key}={x.Value.R:F3},{x.Value.G:F3},{x.Value.B:F3}")));
-                Not("   SAYI " + string.Join(" | ", mp.Scalars.Select(x => $"{x.Key}={x.Value:F3}")));
-                Not("   ANAHTAR " + string.Join(" | ", mp.Switches.Where(x => x.Value).Select(x => x.Key)));
-                for (var u = mi as UMaterialInstance; u is not null; u = u.Parent?.Load() as UMaterialInstance)
-                {
-                    var uj = Yaz(u);
-                    Not($"   UST {u.Name}: {uj[..Math.Min(uj.Length, 3500)]}");
-                }
-            }
-        }
+    var vista = bolumler.Where(b => b.Mesh.RenderData!.Bounds!.BoxExtent.X > 40000).ToList();
+    foreach (var b in vista) ozel.Add((new StaticMeshExporter(b.Mesh), b.T, "vista", new JArray()));
+    var araziler = AraziYaz(seviye, merkez, yaricap);
 
     float Uzaklik(FVector v) => MathF.Sqrt((v.X - merkez.X) * (v.X - merkez.X) + (v.Y - merkez.Y) * (v.Y - merkez.Y));
 
     string MalzemeKayit(FPackageIndex? ptr)
     {
         if (ptr is null || ptr.IsNull || !ptr.TryLoad<UMaterialInterface>(out var m)) return "";
+        m = Ana(m);
         var yol = m.GetPathName();
         malzemeler.TryAdd(yol, m);
         return yol;
@@ -716,7 +767,7 @@ async Task<JObject> HaritaCek()
         var secili = yerler.Where(t => Uzaklik(t.Translation) <= yaricap).ToArray();
         if (secili.Length == 0) return;
         if (c.MeshPtr.Load<UObject>() is not { } mesh || mesh is not (UStaticMesh or USkinnedAsset)) return;
-        if (Regex.IsMatch(mesh.Name, "^(MeshPartition|FarField)")) return;
+        if (Regex.IsMatch(mesh.Name, "^(MeshPartition|FarField)") || cizmeRx.IsMatch(mesh.Name)) return;
         var yol = mesh.GetPathName();
         var u = secili.Min(t => Uzaklik(t.Translation));
         meshler[yol] = meshler.TryGetValue(yol, out var eski) ? (eski.Mesh, Math.Min(eski.Uzak, u)) : (mesh, u);
@@ -848,18 +899,10 @@ async Task<JObject> HaritaCek()
         catch (Exception e) { malzemeJ[x.Key] = new JObject { ["hata"] = e.Message }; }
     });
     Not($"harita malzemesi: {malzemeJ.Count}, doku: {dokular.Count(x => x.Value.Value.Length > 0)}");
+    foreach (var x in dokuHata.OrderByDescending(x => x.Value).Take(12)) Not($"doku hatası {x.Value}x {x.Key}");
 
     if (kesif)
     {
-        var renksiz = malzemeJ.Where(x => x.Value["doku"]?["renk"] is null or { Type: JTokenType.Null }).ToList();
-        Not($"renk dokusu olmayan malzeme: {renksiz.Count}");
-        foreach (var x in renksiz.Take(45))
-        {
-            var mp = new CMaterialParams2();
-            try { malzemeler[x.Key].GetParams(mp, EMaterialDepth.AllLayersNoRef); }
-            catch { continue; }
-            Not($"   RENKSIZ {x.Key[(x.Key.LastIndexOf('/') + 1)..]} {mp.BlendMode} doku: {string.Join(",", mp.Textures.Keys.Take(14))} renk: {string.Join(",", mp.Colors.Take(5).Select(c => $"{c.Key}={c.Value.R:F2};{c.Value.G:F2};{c.Value.B:F2}"))}");
-        }
         Not("KOPYA " + string.Join(", ", kopyalar.GroupBy(k => k.Mesh[(k.Mesh.LastIndexOf('.') + 1)..]).OrderByDescending(g => g.Count()).Take(70).Select(g => $"{g.Key}:{g.Count()}")));
     }
 
@@ -874,6 +917,7 @@ async Task<JObject> HaritaCek()
         ["ad"] = haritaAdi,
         ["merkez"] = new JArray(merkez.X, merkez.Y, merkez.Z),
         ["yaricap"] = yaricap / 100f,
+        ["arazi"] = araziler,
         ["modeller"] = meshJ,
         ["malzemeler"] = new JObject(malzemeJ.Select(x => new JProperty(x.Key, x.Value))),
         ["kopyalar"] = new JArray(kopyalar.Where(k => meshJ[k.Mesh] is not null).Select(k => new JObject { ["m"] = k.Mesh, ["t"] = Matris(k.T), ["u"] = new JArray(k.Ustune) })),
