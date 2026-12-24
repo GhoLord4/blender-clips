@@ -272,7 +272,7 @@ var secenek = new ExportOptions(
 
 var dokular = new ConcurrentDictionary<string, Lazy<string>>();
 var dokuHata = new ConcurrentDictionary<string, int>();
-var cizmeRx = new Regex("shadow_?proxy|_FX|flames|smoke|graybox|_proto_|collision|hemicylinder|corona|glow|lightcone|occlu|bugs|splinetest|^cube$|^plane$|^sphere$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+var cizmeRx = new Regex("decal|shadow_?proxy|_FX|flames|smoke|graybox|_proto_|collision|hemicylinder|corona|glow|lightcone|occlu|bugs|splinetest|^cube$|^plane$|^sphere$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 string? DokuYaz(UTexture t, int boy, bool alfa)
 {
     var anahtar = $"{t.GetPathName()}|{boy}|{alfa}";
@@ -909,6 +909,11 @@ async Task<JObject> HaritaCek()
         catch (Exception e) { malzemeJ[x.Key] = new JObject { ["hata"] = e.Message }; }
     });
     Not($"harita malzemesi: {malzemeJ.Count}, doku: {dokular.Count(x => x.Value.Value.Length > 0)}");
+    foreach (var x in malzemeler.Values.Where(m => Regex.IsMatch(m.Name, "leaves|leaf|bush|foliage|_FB_", RegexOptions.IgnoreCase)).Take(9))
+    {
+        var j = malzemeJ[x.GetPathName()];
+        Not($"YAPRAK {x.Name} {j["karisim"]} doku={j["doku"]?.ToString(Formatting.None)} renk={string.Join(",", ((JObject?)j["renkler"])?.Properties().Take(14).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(v => ((float)v).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])} açık={string.Join(",", ((JObject?)j["anahtarlar"])?.Properties().Where(p => (bool)p.Value).Select(p => p.Name).Take(14) ?? [])}");
+    }
     foreach (var x in dokuHata.OrderByDescending(x => x.Value).Take(12)) Not($"doku hatası {x.Value}x {x.Key}");
 
     if (kesif)

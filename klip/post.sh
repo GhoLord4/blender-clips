@@ -40,7 +40,7 @@ case "$1" in
     done
     ffmpeg -v error -y -pattern_type glob -i 'hazir/*.jpg' -vf "scale=540:960:flags=lanczos,tile=6x2:padding=6" -frames:v 1 -q:v 3 kareler.jpg
     if ls render/on/*.jpg > /dev/null 2>&1; then
-      ffmpeg -v error -y -framerate 15 -i render/on/%04d.jpg -vf "scale=540:960:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 23 -movflags +faststart onizleme.mp4
+      ffmpeg -v error -y -framerate 15 -pattern_type glob -i 'render/on/*.jpg' -vf "scale=540:960:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 23 -movflags +faststart onizleme.mp4
     fi
     ;;
   at_test)

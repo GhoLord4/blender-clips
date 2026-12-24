@@ -1379,12 +1379,16 @@ def test():
     sinir = float(os.environ.get("ONIZLEME_DK", "25")) * 60
     t0 = time.time()
     adet = 0
-    for i, kare in enumerate(range(1, kg.KARE + 1, 4)):
+    s = bpy.context.scene
+    s.frame_step = 4
+    s.render.filepath = os.path.join(CIKTI, "on", "####")
+    for bas in range(1, kg.KARE + 1, 120):
         if time.time() - t0 > sinir:
             yaz(f"önizleme {adet} karede kesildi, süre doldu")
             break
-        tek_kare(kare, os.path.join(CIKTI, "on", f"{i:04d}.jpg"))
-        adet += 1
+        s.frame_start, s.frame_end = bas, min(kg.KARE, bas + 119)
+        bpy.ops.render.render(animation=True)
+        adet += len(range(s.frame_start, s.frame_end + 1, 4))
     yaz(f"önizleme: {adet} kare, {time.time() - t0:.0f} sn")
 
 
