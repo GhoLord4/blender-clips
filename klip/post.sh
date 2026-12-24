@@ -85,6 +85,14 @@ ${ozet}" -F "a=@onizleme.mp4"
     rapor_yap
     gonder -F "a=@rapor.zip"
     ;;
+  at_resim)
+    ek=()
+    no=0
+    for f in render/resim_*.jpg; do no=$((no + 1)); ek+=(-F "f$no=@$f"); done
+    gonder --form-string "content=**${BASLIK}**" "${ek[@]}"
+    rapor_yap
+    gonder -F "a=@rapor.zip"
+    ;;
   hata)
     rapor_yap
     gonder --form-string "content=**Klip hata verdi**

@@ -525,7 +525,7 @@ if (yazi is not null && provider.TrySaveAsset(yazi, out var yaziBayt))
 
 try
 {
-    sahne["harita"] = await HaritaCek();
+    if (Ortam("RESIM", "") != "1") sahne["harita"] = await HaritaCek();
 }
 catch (Exception e)
 {

@@ -156,6 +156,26 @@ def etiket_yaz(tip, cikti, metin="#EpicPartner"):
     im.save(cikti)
 
 
+def resim_isle(d, cikti):
+    im = cv2.imread(d, cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535
+    h, w = im.shape[:2]
+    isik = np.clip((im - 0.72) / 0.28, 0, 1) * im
+    k = cv2.resize(isik, (w // 4, h // 4), interpolation=cv2.INTER_AREA)
+    top = np.zeros_like(k)
+    for s, g in ((w / 1300, 0.30), (w / 380, 0.26), (w / 110, 0.20)):
+        top += cv2.GaussianBlur(k, (0, 0), s) * g
+    top = np.clip(cv2.resize(top, (w, h), interpolation=cv2.INTER_CUBIC), 0, 1)
+    im = 1 - (1 - im) * (1 - top)
+    gri = im @ np.array([0.114, 0.587, 0.299], np.float32)
+    im = np.clip(gri[..., None] + (im - gri[..., None]) * 1.14, 0, 1)
+    im = im * 0.72 + im * im * (3 - 2 * im) * 0.28
+    x, y = np.meshgrid(np.linspace(-1, 1, w, dtype=np.float32), np.linspace(-1, 1, h, dtype=np.float32))
+    r = np.clip((np.hypot(x * 0.85, y * 0.85) - 0.55) / 0.7, 0, 1)
+    im *= (1 - 0.26 * r * r)[..., None]
+    im = im * 1.25 - cv2.GaussianBlur(im, (0, 0), w / 1900) * 0.25
+    cv2.imwrite(cikti, (np.clip(im, 0, 1) * 255 + 0.5).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 96])
+
+
 def dosya_isle(a):
     d, cikti, etiket = a
     e = cv2.imread(etiket, cv2.IMREAD_UNCHANGED) if etiket and os.path.exists(etiket) else None
@@ -167,6 +187,9 @@ def dosya_isle(a):
 if __name__ == "__main__":
     if sys.argv[1] == "etiket":
         etiket_yaz(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "resim":
+        for d in sorted(glob.glob(sys.argv[2])):
+            resim_isle(d, os.path.splitext(d)[0] + ".jpg")
     else:
         desen, cikti = sys.argv[1], sys.argv[2]
         etiket = sys.argv[3] if len(sys.argv) > 3 else ""

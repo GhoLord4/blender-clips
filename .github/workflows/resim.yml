@@ -1,0 +1,93 @@
+name: resim
+on:
+  workflow_dispatch:
+    inputs:
+      items:
+        description: "araç, renk veya CarSkin, teker, boost, iz"
+        default: "CarBody_RunwayBook, kirmizi, default, blank, blank"
+      aci:
+        description: "hangi açı"
+        type: choice
+        options: [hepsi, "1", "2", "3"]
+        default: hepsi
+      boyut:
+        description: "taslak = 1080p, 4k = son hali"
+        type: choice
+        options: [taslak, 4k]
+        default: taslak
+
+concurrency:
+  group: resim
+  cancel-in-progress: false
+
+env:
+  BLENDER: "4.5.11"
+  C4P: 158f746974212528a4db518ffe7e2bbe10b30e83
+  KANCA: ${{ secrets.DISCORD_WEBHOOK_URL }}
+
+jobs:
+  resim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gizli ayar kontrolü
+        run: |
+          if [ -z "$KANCA" ]; then echo "::error::DISCORD_WEBHOOK_URL gizli ayarı yok"; exit 1; fi
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        id: derlenmis
+        with:
+          path: cek/yayin
+          key: cek-${{ env.C4P }}-${{ hashFiles('cek/*') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/blender
+          key: blender-${{ env.BLENDER }}
+      - name: Çekiciyi derle
+        if: steps.derlenmis.outputs.cache-hit != 'true'
+        env:
+          CUE4PARSE_SKIP_NATIVE: "true"
+        run: |
+          set -o pipefail
+          git init -q c4p
+          git -C c4p fetch -q --depth 1 https://github.com/FabianFG/CUE4Parse "$C4P"
+          git -C c4p checkout -q FETCH_HEAD
+          dotnet publish cek/cek.csproj -c Release -o cek/yayin -v q -nologo 2>&1 | tee derleme.txt
+      - name: Araçları kur
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libxi6 libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 libxrender1 fonts-dejavu-core > /dev/null
+          pip install -q --break-system-packages pillow opencv-python-headless numpy
+          if [ ! -x ~/blender/blender ]; then
+            mkdir -p ~/blender
+            curl -fsSL "https://download.blender.org/release/Blender${BLENDER%.*}/blender-${BLENDER}-linux-x64.tar.xz" | tar -xJ -C ~/blender --strip-components=1
+          fi
+      - name: Oyundan çek
+        env:
+          ITEMS: ${{ inputs.items }}
+          RESIM: "1"
+          DOTNET_GCConserveMemory: "8"
+        run: |
+          set -o pipefail
+          timeout 30m dotnet cek/yayin/cek.dll 2>&1 | tee cek.txt
+          rm -rf onbellek
+      - name: Resmi çiz
+        env:
+          CIKTI: render
+          ACI: ${{ inputs.aci }}
+          GEN: ${{ inputs.boyut == '4k' && '3840' || '1920' }}
+          ORNEK: ${{ inputs.boyut == '4k' && '180' || '110' }}
+        run: |
+          set -o pipefail
+          ~/blender/blender -b --factory-startup --python-exit-code 1 -P klip/resim.py 2>&1 | grep -v "^Info\|^Fra:" | tee test.txt
+          python3 klip/efekt.py resim 'render/resim_*.png'
+      - name: Discord'a at
+        env:
+          BASLIK: Resim • ${{ inputs.items }}
+        run: bash klip/post.sh at_resim
+      - name: Hatayı Discord'a at
+        if: failure()
+        run: bash klip/post.sh hata
