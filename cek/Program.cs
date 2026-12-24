@@ -18,6 +18,7 @@ using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Exports.Nanite;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
@@ -270,14 +271,6 @@ var secenek = new ExportOptions(
     exportMaterials: false,
     exportMorphTargets: false);
 
-var secenekTam = new ExportOptions(
-    meshFormat: EMeshFormat.Gltf2,
-    naniteMeshFormat: ENaniteMeshFormat.NaniteOnly,
-    meshQuality: EMeshQuality.Highest,
-    materialDepth: EMaterialDepth.AllLayersNoRef,
-    exportMaterials: false,
-    exportMorphTargets: false);
-
 var dokular = new ConcurrentDictionary<string, Lazy<string>>();
 var dokuHata = new ConcurrentDictionary<string, int>();
 var cizmeRx = new Regex("decal|shadow_?proxy|_FX|flames|smoke|graybox|_proto_|collision|hemicylinder|corona|glow|lightcone|occlu|bugs|splinetest|^cube$|^plane$|^sphere$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -405,13 +398,13 @@ ExporterBase? Yazici(UObject mesh) => mesh switch
     _ => null
 };
 
-async Task<Dictionary<string, string>> DisaAktar(IEnumerable<ExporterBase> yazicilar, string klasor, ExportOptions? ayar = null)
+async Task<Dictionary<string, string>> DisaAktar(IEnumerable<ExporterBase> yazicilar, string klasor)
 {
     var oturum = new ExportSession { MaxDegreeOfParallelism = Environment.ProcessorCount };
     foreach (var y in yazicilar) oturum.Add(y);
     var sonuc = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     var hata = 0;
-    foreach (var r in await oturum.RunAsync(Path.Combine(cikti, klasor), ayar ?? secenek))
+    foreach (var r in await oturum.RunAsync(Path.Combine(cikti, klasor), secenek))
     {
         var glb = r.DiskFilePaths?.FirstOrDefault(x => x.EndsWith(".glb", StringComparison.OrdinalIgnoreCase));
         if (r.Success && glb is not null) sonuc[r.ObjectPath] = Path.GetRelativePath(cikti, glb).Replace('\\', '/');
@@ -793,6 +786,104 @@ void AraziTara(ULevel seviye, List<(string Ad, FVector Yer)> bolgeler)
     }
 }
 
+string? AyrintiYaz(UStaticMesh mesh, FNaniteResources nr, int no)
+{
+    try
+    {
+        nr.LoadAllPages();
+        var kume = nr.LoadedPages.Where(p => p is not null).SelectMany(p => p!.Clusters).Where(c => c.NumTris > 0 && c.TriIndices.Length > 0).ToList();
+        if (kume.Count == 0)
+        {
+            Not($"  {mesh.Name}: küme yok, sayfa {nr.PageStreamingStates.Length}");
+            return null;
+        }
+        var ust = Regex.IsMatch(mesh.Name, "rock|cliff", RegexOptions.IgnoreCase) ? 40_000 : Regex.IsMatch(mesh.Name, "tree|pine|palm|oak|alder|cypress|willow", RegexOptions.IgnoreCase) ? 170_000 : 45_000;
+        var esik = kume.Select(c => c.LODError).Distinct().OrderBy(x => x).ToList();
+        List<FCluster> Sec(float e) => kume.Where(c => c.LODError <= e && c.ParentLODError > e).ToList();
+        var secilen = Sec(esik[0]);
+        var hepsi = secilen.Sum(c => (long)c.NumTris);
+        var alt = 0;
+        var son = esik.Count - 1;
+        if (hepsi > ust)
+        {
+            while (alt < son)
+            {
+                var orta = (alt + son) / 2;
+                if (Sec(esik[orta]).Sum(c => (long)c.NumTris) > ust) alt = orta + 1;
+                else son = orta;
+            }
+            secilen = Sec(esik[alt]);
+        }
+        var ucgen = secilen.Sum(c => (long)c.NumTris);
+        if (ucgen < 60)
+        {
+            Not($"  {mesh.Name}: seçim boş, küme {kume.Count}, hata {esik[0]:F4}..{esik[^1]:F4}, üst {kume.Min(c => c.ParentLODError):F4}..{kume.Max(c => c.ParentLODError):F4}");
+            return null;
+        }
+        Directory.CreateDirectory(Path.Combine(cikti, "ayrinti"));
+        var ad = $"ayrinti/{no}.bin";
+        using var yaz = new BinaryWriter(new BufferedStream(File.Create(Path.Combine(cikti, ad)), 1 << 20));
+        yaz.Write(secilen.Sum(c => c.Vertices.Length));
+        yaz.Write((int)ucgen);
+        foreach (var c in secilen)
+            foreach (var v in c.Vertices)
+            {
+                yaz.Write((v?.Pos.X ?? 0) * 0.01f);
+                yaz.Write(-(v?.Pos.Y ?? 0) * 0.01f);
+                yaz.Write((v?.Pos.Z ?? 0) * 0.01f);
+            }
+        foreach (var c in secilen)
+            foreach (var v in c.Vertices)
+            {
+                var n = v?.Attributes?.Normal ?? new FVector(0, 0, 1);
+                yaz.Write(n.X);
+                yaz.Write(-n.Y);
+                yaz.Write(n.Z);
+            }
+        foreach (var c in secilen)
+            foreach (var v in c.Vertices)
+            {
+                var uv = v?.Attributes?.UVs[0] ?? new FVector2D(0, 0);
+                yaz.Write((float)uv.X);
+                yaz.Write(1f - (float)uv.Y);
+            }
+        var kayma = 0;
+        foreach (var c in secilen)
+        {
+            foreach (var u in c.TriIndices)
+            {
+                yaz.Write((int)u.X + kayma);
+                yaz.Write((int)u.Z + kayma);
+                yaz.Write((int)u.Y + kayma);
+            }
+            kayma += c.Vertices.Length;
+        }
+        foreach (var c in secilen)
+        {
+            var m = new byte[c.TriIndices.Length];
+            if (c.ShouldUseMaterialTable())
+                foreach (var r in c.MaterialRanges)
+                    for (var i = r.TriStart; i < r.TriStart + r.TriLength && i < m.Length; i++) m[i] = (byte)r.MaterialIndex;
+            else
+                for (var i = 0; i < m.Length; i++)
+                    m[i] = (byte)(i < c.Material0Length ? c.Material0Index : i < c.Material0Length + c.Material1Length ? c.Material1Index : c.Material2Index);
+            yaz.Write(m);
+        }
+        Not($"  {mesh.Name}: {nr.NumInputTriangles} üçgenden {ucgen}, küme {secilen.Count}/{kume.Count}");
+        return ad;
+    }
+    catch (Exception e)
+    {
+        Not($"  {mesh.Name}: ayrıntı alınamadı, {e.GetType().Name} {e.Message}");
+        return null;
+    }
+    finally
+    {
+        nr.UnloadAllPages();
+        GC.Collect();
+    }
+}
+
 async Task<JObject> HaritaCek()
 {
     var bolgeler = BolgeListesi();
@@ -1012,20 +1103,19 @@ async Task<JObject> HaritaCek()
     var yazicilar = new Dictionary<string, ExporterBase>();
     foreach (var (yol, mesh) in alinan)
         if (Yazici(mesh) is { } y) yazicilar[yol] = y;
-    var bitkiRx = new Regex("tree|bush|hedge|pine|palm|shrub|fern|alder|oak|willow|cypress|foliage|plant|grass|banana", RegexOptions.IgnoreCase);
-    var butce = 9_000_000L;
-    var ayrintili = new HashSet<string>();
-    foreach (var yol in yazicilar.Keys.OrderBy(k => meshler[k].Uzak))
+    var dosyalar = await DisaAktar(yazicilar.Values.Concat(ozel.Select(x => x.Yazici)), "harita");
+    var bitkiRx = new Regex("tree|bush|hedge|pine|palm|shrub|fern|alder|oak|willow|cypress|plant_|banana|azalea|rock|cliff", RegexOptions.IgnoreCase);
+    var sayilar = kopyalar.GroupBy(k => k.Mesh).ToDictionary(g => g.Key, g => g.Count());
+    provider.ReadNaniteData = true;
+    var ayrinti = new Dictionary<string, string>();
+    foreach (var yol in yazicilar.Keys.Where(k => bitkiRx.IsMatch(k[(k.LastIndexOf('.') + 1)..]) && !k.Contains("Snow")).OrderByDescending(k => sayilar.GetValueOrDefault(k)).ToList())
     {
-        if (alinan[yol] is not UStaticMesh { RenderData.NaniteResources: { NumInputTriangles: > 0 } nr }) continue;
-        var ust = bitkiRx.IsMatch(yol) ? 420_000 : Regex.IsMatch(yol, "rock|cliff|boulder", RegexOptions.IgnoreCase) ? 60_000 : 24_000;
-        if (nr.NumInputTriangles > ust || nr.NumInputTriangles > butce) continue;
-        butce -= nr.NumInputTriangles;
-        ayrintili.Add(yol);
+        if (ayrinti.Count >= 26) break;
+        if (alinan[yol] is not UStaticMesh { RenderData.NaniteResources: { PageStreamingStates.Length: > 0, NumInputTriangles: > 1500 } nr } sm) continue;
+        if (AyrintiYaz(sm, nr, ayrinti.Count) is { } d) ayrinti[yol] = d;
     }
-    var dosyalar = await DisaAktar(yazicilar.Where(x => !ayrintili.Contains(x.Key)).Select(x => x.Value).Concat(ozel.Select(x => x.Yazici)), "harita");
-    foreach (var (k, v) in await DisaAktar(yazicilar.Where(x => ayrintili.Contains(x.Key)).Select(x => x.Value), "ayrinti", secenekTam)) dosyalar[k] = v;
-    Not($"ayrıntılı model: {ayrintili.Count}, üçgen {9_000_000L - butce}");
+    provider.ReadNaniteData = false;
+    Not($"ayrıntılı bitki ve kaya: {ayrinti.Count}");
     Not($"yazılan harita modeli: {dosyalar.Count}");
 
     var meshJ = new JObject();
@@ -1040,7 +1130,7 @@ async Task<JObject> HaritaCek()
             _ => []
         };
         foreach (var ptr in ptrler) MalzemeKayit(ptr);
-        meshJ[yol] = new JObject { ["dosya"] = d, ["yuvalar"] = Yuvalar(mesh) };
+        meshJ[yol] = new JObject { ["dosya"] = d, ["yuvalar"] = Yuvalar(mesh), ["ayrinti"] = ayrinti.GetValueOrDefault(yol) };
     }
 
     var malzemeJ = new ConcurrentDictionary<string, JObject>();

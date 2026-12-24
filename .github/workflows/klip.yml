@@ -6,10 +6,13 @@ on:
         description: "araç, renk veya CarSkin, teker, boost, iz"
         default: "CarBody_RunwayBook, kirmizi, default, blank, blank"
       mod:
-        description: "test = örnek kareler, tam = 30 sn video, kesif = sessiz deneme"
+        description: "test = küçük önizleme, tam = 4K 60 fps video, kesif = sessiz deneme"
         type: choice
         options: [test, tam, kesif]
         default: test
+      yazi:
+        description: "arabanın arkasındaki dev yazı"
+        default: "R8"
       bolge:
         description: "harita bölgesi (isim ya da x;y)"
         default: "-42400;-96400"
@@ -32,7 +35,7 @@ env:
   C4P: 158f746974212528a4db518ffe7e2bbe10b30e83
   MAKINE: "20"
   KOD: GHOLORD4
-  ORNEK: "24"
+  ORNEK: "18"
   KANCA: ${{ secrets.DISCORD_WEBHOOK_URL }}
 
 jobs:
@@ -74,6 +77,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg libxi6 libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 libxrender1 fonts-dejavu-core > /dev/null
+          pip install -q --break-system-packages pillow opencv-python-headless numpy
           if [ ! -x ~/blender/blender ]; then
             mkdir -p ~/blender
             curl -fsSL "https://download.blender.org/release/Blender${BLENDER%.*}/blender-${BLENDER}-linux-x64.tar.xz" | tar -xJ -C ~/blender --strip-components=1
@@ -92,46 +96,32 @@ jobs:
       - name: Sahneyi kur
         env:
           CIKTI: render
+          YAZI: ${{ inputs.yazi }}
         run: |
           set -o pipefail
           ~/blender/blender -b --factory-startup --python-exit-code 1 -P klip/klip.py -- kur 2>&1 | grep -v "^Info\|^Fra:" | tee kur.txt
-      - name: Test kareleri
-        if: inputs.mod == 'test'
-        env:
-          CIKTI: render
-          ONIZLEME_DK: "25"
-        run: |
-          set -o pipefail
-          ~/blender/blender -b render/sahne.blend --python-exit-code 1 -P klip/klip.py -- test 2>&1 | grep "sn\]\|Error\|Traceback\|line " | tee test.txt
-          bash klip/post.sh test
       - name: Hızlı deneme
         if: inputs.mod == 'kesif'
         env:
           CIKTI: render
-          HIZLI: "1"
         run: |
           set -o pipefail
-          ~/blender/blender -b render/sahne.blend --python-exit-code 1 -P klip/klip.py -- test 2>&1 | grep -v "^Fra:\|^Saved\|^ Time" | tee test.txt
-      - name: Testi Discord'a at
-        if: inputs.mod == 'test'
-        env:
-          BASLIK: "Test: ${{ inputs.items }}"
-        run: bash klip/post.sh at_test
+          ~/blender/blender -b render/sahne.blend --python-exit-code 1 -P klip/klip.py -- hizli 2>&1 | grep -v "^Fra:\|^Saved\|^ Time" | tee test.txt
       - name: Sahneyi kilitle
-        if: inputs.mod == 'tam'
+        if: inputs.mod != 'kesif'
         run: openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KANCA -in render/sahne.blend -out sahne.enc
       - uses: actions/upload-artifact@v4
-        if: inputs.mod == 'tam'
+        if: inputs.mod != 'kesif'
         with:
           name: sahne
           path: sahne.enc
           retention-days: 1
           compression-level: 0
       - name: Raporu sakla
-        if: inputs.mod == 'tam'
+        if: inputs.mod != 'kesif'
         run: bash klip/post.sh sakla
       - uses: actions/upload-artifact@v4
-        if: inputs.mod == 'tam'
+        if: inputs.mod != 'kesif'
         with:
           name: rapor
           path: rapor
@@ -142,7 +132,7 @@ jobs:
 
   render:
     needs: hazirla
-    if: inputs.mod == 'tam'
+    if: inputs.mod != 'kesif'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -158,10 +148,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sahne
+      - uses: actions/download-artifact@v4
+        with:
+          name: rapor
+          path: onceki
       - name: Render
         env:
           PARCA: ${{ matrix.parca }}
-          CIKTI: kareler
+          TUR: ${{ inputs.mod == 'tam' && 'parca' || 'test' }}
+          CIKTI: ham
         run: |
           set -o pipefail
           mkdir -p kareler
@@ -173,7 +168,13 @@ jobs:
           fi
           openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KANCA -in sahne.enc -out sahne.blend
           rm sahne.enc
-          ~/blender/blender -b sahne.blend --python-exit-code 1 -P klip/klip.py -- parca 2>&1 | grep "sn\]\|Error\|Traceback\|line \|Saved" | tee kareler/parca_${PARCA}.txt
+          ~/blender/blender -b sahne.blend --python-exit-code 1 -P klip/klip.py -- "$TUR" 2>&1 | grep "sn\]\|Error\|Traceback\|line " | tee kareler/parca_${PARCA}.txt
+          if [ "$TUR" = parca ]; then
+            pip install -q --break-system-packages opencv-python-headless numpy
+            python3 klip/efekt.py 'ham/k_*.jpg' kareler onceki/etiket.png
+          else
+            mv ham/*.jpg kareler/
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -184,7 +185,7 @@ jobs:
 
   birlestir:
     needs: [hazirla, render]
-    if: always() && inputs.mod == 'tam' && needs.hazirla.result == 'success'
+    if: always() && inputs.mod != 'kesif' && needs.hazirla.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -205,12 +206,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg > /dev/null
-          bash klip/post.sh tam
+          pip install -q --break-system-packages opencv-python-headless numpy
+          bash klip/post.sh ${{ inputs.mod }}
       - name: Yayınla
         env:
           GH_TOKEN: ${{ github.token }}
-          BASLIK: ${{ inputs.items }}
-        run: bash klip/post.sh at_tam
+          BASLIK: ${{ inputs.mod == 'test' && 'Önizleme' || 'Klip' }} • ${{ inputs.items }}
+        run: bash klip/post.sh at_${{ inputs.mod }}
       - name: Hatayı Discord'a at
         if: failure()
         run: bash klip/post.sh hata
