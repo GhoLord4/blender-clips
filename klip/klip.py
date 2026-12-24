@@ -1335,6 +1335,23 @@ def ozet(kare, ad):
     v = v.reshape(h, w, 4)[::-1, :, :3]
     g = [" ".join("%02x%02x%02x" % tuple(int(255 * x) for x in v[a * h // 6:(a + 1) * h // 6, b * w // 4:(b + 1) * w // 4].mean((0, 1))) for b in range(4)) for a in range(6)]
     bpy.data.images.remove(im)
+    s = bpy.context.scene
+    dg = bpy.context.evaluated_depsgraph_get()
+    kam = s.camera.evaluated_get(dg)
+    kose = [kam.matrix_world @ x for x in kam.data.view_frame(scene=s)]
+    yer = kam.matrix_world.translation
+    for a in range(6):
+        adlar = []
+        for b in range(4):
+            u, y = (b + 0.5) / 4, (a + 0.5) / 6
+            hedef = kose[3].lerp(kose[0], u).lerp(kose[2].lerp(kose[1], u), y)
+            ok, _, _, _, o, _ = s.ray_cast(dg, yer, (hedef - yer).normalized())
+            mal = ""
+            if ok:
+                ms = o.material_slots
+                mal = ms[0].material.name if len(ms) and ms[0].material else "-"
+            adlar.append(f"{o.data.name[:26]}/{mal[:26]}" if ok else "gok")
+        g[a] += "   " + " | ".join(adlar)
     return "\n      " + "\n      ".join(g)
 
 
