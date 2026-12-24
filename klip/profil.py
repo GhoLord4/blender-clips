@@ -7,13 +7,14 @@ import time
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kurgu as kg
 from ortak import *
 from arac import arac_malzeme, lastik_ayir, param_renk, sayi
 from harita import harita_malzeme
-from resim import alan, gecis, isik_malzeme, izgara, kutu, nesne, silindir
+from resim import alan, ayar, gecis, isik_malzeme, izgara, kutu, nesne, silindir
 
 IS = os.environ.get("IS", "hepsi")
 PLAN = os.environ.get("PLAN", "") == "1"
@@ -174,17 +175,29 @@ def esya_malzeme(j, depo, isik=4.0):
     return m
 
 
+GOVDE_KEMIK = re.compile(r"^(spine|neck|head$|shoulder|scapula|elbow|wrist|ball|toe|thigh|knee|ankle)")
+
+
 def poz_uydur(iskelet, poz):
-    yeni, oran = {}, []
+    yeni, oran = {}, {}
     for ad, ust, *k in iskelet:
         a = poz.get(ad)
         if not a:
             continue
         u, v = np.linalg.norm(k[4:7]), np.linalg.norm(a[4:7])
-        if u > 1.5 and ad not in ("root", "pelvis"):
-            oran.append(v / u)
-        yeni[ad] = list(a[:4]) + (list(a[4:7]) if ad in ("root", "pelvis") else list(k[4:7])) + list(k[7:10])
-    yaz(f"  yoldaş kemik oranı orta {np.median(oran):.2f}, en az {min(oran):.2f}, en çok {max(oran):.2f}")
+        yer = list(k[4:7])
+        if ad in ("root", "pelvis"):
+            yer = list(a[4:7])
+        elif u > 0.5 and GOVDE_KEMIK.search(ad):
+            oran[ad] = v / u
+            if 0.7 < v / u < 1.4:
+                yer = list(a[4:7])
+        yeni[ad] = list(a[:4]) + yer + list(k[7:10])
+    puan = float(np.mean([abs(math.log(max(x, 0.01))) for x in oran.values()]))
+    d = kemikler(iskelet, yeni)
+    pati = {k: round(float(d[k][2, 3]), 1) for k in d if re.match(r"(ball|toe_tip)_(fr|bk)_", k)}
+    yaz(f"  yoldaş uyumu {puan:.3f} " + " ".join(f"{k}:{v:.2f}" for k, v in oran.items() if k.endswith("_l") or "_" not in k or k[-1].isdigit()) + f" patiler {pati}")
+    yeni["_puan"] = puan
     return yeni
 
 
@@ -193,7 +206,7 @@ def canli_kur(parcalar, poz, veri, kol, isik=4.0, goz=None):
     el = None
     for p in parcalar:
         if goz:
-            poz = poz_uydur(p["iskelet"], poz)
+            poz = min((poz_uydur(p["iskelet"], x) for x in poz), key=lambda x: x["_puan"])
         ref, dunya = kemikler(p["iskelet"]), kemikler(p["iskelet"], poz)
         sapma = {k: C @ dunya[k] @ np.linalg.inv(ref[k]) @ CT for k in ref}
         silah = poz.get("_silah")
@@ -262,16 +275,35 @@ def tasi(nesneler, m):
 
 def pati_duzelt(nesneler):
     for tur in range(3):
-        v = np.concatenate([np.array([x.co for x in o.data.vertices]) for o in nesneler])
-        y0 = v[:, 1].min()
-        on, arka = v[v[:, 1] < y0 + 0.09], v[(v[:, 1] > y0 + 0.17) & (v[:, 1] < y0 + 0.36)]
-        a, b = on[on[:, 2].argmin()], arka[arka[:, 2].argmin()]
-        yaz(f"  köpek ön pati {a[2]:.3f}, arka {b[2]:.3f}")
+        alt = {"fr": [], "bk": []}
+        for o in nesneler:
+            no = {g.index: g.name[-4:-2] for g in o.vertex_groups if re.match(r"(ball|toe|toe_tip)_(fr|bk)_[lr]$", g.name)}
+            for v in o.data.vertices:
+                for g in v.groups:
+                    if g.weight > 0.5 and g.group in no:
+                        alt[no[g.group]].append(tuple(v.co))
+        a, b = (min(alt[k], key=lambda p: p[2]) for k in ("fr", "bk"))
+        yaz(f"  köpek ön pati {np.round(a, 3)}, arka {np.round(b, 3)}, en alt {sinir(nesneler)[0][2]:.3f}")
         aci = math.atan2(a[2] - b[2], b[1] - a[1])
-        if abs(aci) < 0.012 or abs(aci) > 0.35:
+        if abs(aci) < 0.01 or abs(aci) > 0.14:
             break
         tasi(nesneler, Matrix.Rotation(aci, 4, "X"))
         tasi(nesneler, Matrix.Translation((0, 0, -0.003 - sinir(nesneler)[0][2])))
+
+
+def carpisma(gruplar):
+    agac = {}
+    for ad, nesneler in gruplar.items():
+        v, f = [], []
+        for o in nesneler:
+            n = len(v)
+            m = o.matrix_world
+            v += [m @ x.co for x in o.data.vertices]
+            f += [tuple(n + i for i in q.vertices) for q in o.data.polygons]
+        agac[ad] = BVHTree.FromPolygons(v, f)
+    adlar = list(agac)
+    sonuc = [f"{a}-{b}:{len(agac[a].overlap(agac[b]))}" for i, a in enumerate(adlar) for b in adlar[i + 1:]]
+    return " ".join(sonuc)
 
 
 def on_yuz(nesneler):
@@ -813,10 +845,10 @@ def ana():
     tasi(kazma, m @ Matrix(el.tolist()))
     a, b = sinir(kazma)
     yaz(f"kazma {np.round(a, 2)} … {np.round(b, 2)}")
-    kopek, _ = canli_kur([yd], yd["pozlar"]["DoveSlide_Pose_Sit"], veri, kol_k, 3.0, "BodyAccExtra")
+    kopek, _ = canli_kur([yd], list(yd["pozlar"].values()), veri, kol_k, 3.0, "BodyAccExtra")
     yere_koy(kopek, 0, 0, 0, -0.003)
     pati_duzelt(kopek)
-    arabalar = {p["kimlik"]: araba_kur(p, veri, kol_k, 14 if p["kimlik"].endswith("Macht") else -16) for p in veri["arabalar"]}
+    arabalar = {p["kimlik"]: araba_kur(p, veri, kol_k, -9 if p["kimlik"].endswith("Macht") else 10) for p in veri["arabalar"]}
     yaz("araçlar kuruldu")
     garaj(veri, kol)
     kutu_ = kasa(0.62, 0.02, 0.60, 0.52, 0.98, kol)
@@ -838,8 +870,8 @@ def ana():
     yaz(f"kafa {np.round(kafa[0], 2)} … {np.round(kafa[1], 2)}")
     harf = {"K": {o.name for o in insan}, "P": {o.name for o in kazma}, "D": {o.name for o in kopek}, "M": {o.name for o in mac}, "S": {o.name for o in san}}
     isler = {
-        "banner": dict(boyut=(2040, 720), insan=(0.12, 0.0, 6), kopek=(0.98, -0.30, -14, 0.0), mac=(-3.05, 1.75, -58), san=(3.35, 1.65, -124), kasa=False),
-        "pfp": dict(boyut=(1200, 1200), insan=(0.0, 0.0, 12), kopek=(0.62, 0.02, -16, 0.985), mac=(-1.60, 5.3, -80), san=(1.75, 5.2, -101), kasa=True),
+        "banner": dict(boyut=(2040, 720), insan=(0.12, 0.0, 6), kopek=(0.98, -0.30, -14, 0.0), san=(-3.10, 1.85, -58), mac=(3.35, 1.60, -124), kasa=False),
+        "pfp": dict(boyut=(1200, 1200), insan=(0.0, 0.0, -8), kopek=(0.62, 0.02, -16, 0.985), san=(-1.65, 5.3, -80), mac=(1.75, 5.2, -101), kasa=True),
     }
     lamba = []
     for ad, q in isler.items():
@@ -859,9 +891,11 @@ def ana():
             bak(k, (0.25, -8.8, 1.12), (0.16, 0, 1.06), 40, 4.0, (x, y - 0.1, 1.2))
         else:
             kf, hl = Vector((x, y, kafa_z)), Vector((0, 9.08, 2.12))
-            yer = kf - (hl - kf).normalized() * 3.1
-            bak(k, yer, (x + 0.07, y, kafa_z - 0.17), 78, 2.8, (x, y - 0.12, kafa_z))
+            yer = kf - (hl - kf).normalized() * 3.5
+            bak(k, yer, (x + 0.07, y, kafa_z - 0.17), 72, 2.8, (x, y - 0.12, kafa_z))
         bpy.context.view_layer.update()
+        sut = [o for o in kol.objects if o.name.startswith("kolon")]
+        yaz(f"{ad} çarpışma " + carpisma({"insan": insan, "kazma": kazma, "köpek": kopek, "macht": mac, "sand": san, "kolon": sut, **({"kasa": kutu_} if q["kasa"] else {})}))
         yaz(f"{ad} yerleşim\n" + plan(k, harf, 150 if ad == "banner" else 96))
         if not PLAN:
             ciz(ad, *q["boyut"], ORNEK, pus)
