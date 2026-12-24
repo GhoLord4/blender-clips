@@ -592,9 +592,9 @@ def dekor_agac(yol, zemin, asfalt, agaclar, kol):
         cev = [(x + dx, y + dy) for dx in (-2, 0, 2) for dy in (-2, 0, 2)]
         if max(float(zemin.oku(zemin.e, a, b)) for a, b in cev) > 0.05 or float(zemin.oku(asfalt, x, y)) > 0.55:
             continue
+        no = int(rng.random() * len(agaclar))
         if any((x - a) ** 2 + (y - b) ** 2 < 40 + genis[no] ** 2 for a, b in yer):
             continue
-        no = int(rng.random() * len(agaclar))
         ag, m = agaclar[no]
         if abs(v) - genis[no] * 1.05 < kg.YOL_EN + 1.0 and abs(u) < 90:
             continue
