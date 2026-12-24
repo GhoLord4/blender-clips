@@ -14,6 +14,7 @@ using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.Actor;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
 using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
+using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
@@ -493,7 +494,7 @@ var yazi = tumu.Where(f => f.Extension == "ufont" && f.Name.Contains("Burbank", 
 if (yazi is not null && provider.TrySaveAsset(yazi, out var yaziBayt))
 {
     File.WriteAllBytes(Path.Combine(cikti, "yazi.ttf"), yaziBayt);
-    Not($"yazı tipi: {yazi.Name}");
+    Not($"yazı tipi: {yazi.Path} {yaziBayt.Length} bayt, baş {Convert.ToHexString(yaziBayt.AsSpan(0, Math.Min(24, yaziBayt.Length)))}");
 }
 
 try
@@ -568,7 +569,28 @@ void Kesfet(List<(string Ad, FVector Yer)> bolgeler, FVector merkez, GameFile du
     });
     Not("GRID " + string.Join(", ", grid.Select(x => $"{x.Key}:{x.Value}")));
     Not($"ARAZI HUCRESI {liste.Count(x => x.Contains("ARAZI"))}");
-    foreach (var x in liste.OrderByDescending(x => x.Contains("ICINDE")).ThenBy(x => x).Take(60)) Not(x);
+    foreach (var x in liste.OrderByDescending(x => x.Contains("ICINDE")).ThenBy(x => x).Take(12)) Not(x);
+    foreach (var h in hucreler)
+    {
+        if (h.RuntimeCellData?.TryLoad<UWorldPartitionRuntimeCellData>(out var v) != true) continue;
+        if (!v.GridName.Text.StartsWith("Terrain")) continue;
+        var yol = (h as UWorldPartitionRuntimeLevelStreamingCell)?.LevelStreaming?.Load<ULevelStreaming>()?.WorldAsset?.AssetPathName.Text ?? "";
+        if (!yol.Contains('.')) continue;
+        yol = yol[..yol.LastIndexOf('.')];
+        Not($"TERRAIN {v.GridName.Text} {yol}");
+        var liste2 = Yukle(yol);
+        foreach (var o in liste2) Not($"   {o.ExportType} {o.Name} [{o.GetType().Name}] {string.Join(",", o.Properties.Select(p => p.Name.Text).Take(14))}");
+        foreach (var o in liste2.GroupBy(o => o.ExportType).Select(g => g.First()))
+        {
+            var j = Yaz(o);
+            Not($"   ORNEK {o.ExportType}: {j[..Math.Min(j.Length, 2500)]}");
+        }
+    }
+    foreach (var a in seviye.Actors.Where(a => a is { IsNull: false }).Where(a => Regex.IsMatch(a!.ResolvedObject?.Class?.Name.Text ?? "", "^(MeshPartition|LandscapeStreamingProxy|WorldPartitionHLOD)$")).GroupBy(a => a!.ResolvedObject?.Class?.Name.Text).SelectMany(g => g.Take(2)))
+    {
+        var j = Yaz(a!.Load()!);
+        Not($"KALICI {a.Name}: {j[..Math.Min(j.Length, 2500)]}");
+    }
 }
 
 async Task<JObject> HaritaCek()
@@ -708,6 +730,26 @@ async Task<JObject> HaritaCek()
     }
 
     var bozuk = 0;
+    var bossuz = 0;
+    var dolan = 0;
+    foreach (var w in yakin.Where(x => x != dunya))
+        foreach (var o in w.Owner?.GetExports().ToList() ?? new List<UObject>())
+        {
+            if (o is not UStaticMeshComponent sm || !sm.GetStaticMesh().IsNull) continue;
+            bossuz++;
+            var kalip = sm.Template?.Load();
+            for (var i = 0; i < 8 && kalip is not null; i++)
+            {
+                if (kalip.TryGetValue(out FPackageIndex m, "StaticMesh") && !m.IsNull)
+                {
+                    sm.SetStaticMesh(m);
+                    dolan++;
+                    break;
+                }
+                kalip = kalip.Template?.Load();
+            }
+        }
+    Not($"modeli kalıptan gelen parça: {dolan}/{bossuz}");
     if (kesif)
     {
         var turler = new Dictionary<string, int>();
