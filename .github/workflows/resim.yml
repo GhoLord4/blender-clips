@@ -25,7 +25,7 @@ on:
         default: yok
 
 concurrency:
-  group: resim
+  group: resim-${{ inputs.profil }}
   cancel-in-progress: false
 
 env:
