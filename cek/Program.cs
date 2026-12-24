@@ -416,6 +416,13 @@ async Task<Dictionary<string, string>> DisaAktar(IEnumerable<ExporterBase> yazic
 
 var sahne = new JObject { ["arac"] = aracId, ["renk"] = renk, ["teker"] = tekerId, ["surum"] = (string?)bildirim["live"]?["version"] };
 
+if (Ortam("SAHNE", "").Length > 0)
+{
+    SahneKesif(Ortam("SAHNE", "").Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList());
+    Bitir(sahne);
+    return 0;
+}
+
 var (aracMesh, aracMalzeme, aracVeri) = Tara(aracId, 3);
 var kodAd = aracId.Contains('_') ? aracId[(aracId.IndexOf('_') + 1)..] : aracId;
 Not($"{aracId}: {aracMesh.Count} model, {aracMalzeme.Count} malzeme, {aracVeri.Count} veri paketi");
@@ -535,6 +542,65 @@ catch (Exception e)
 
 Bitir(sahne);
 return 0;
+
+JArray Soketler(UObject mesh)
+{
+    var dizi = new JArray();
+    if (mesh is not USkeletalMesh sk) return dizi;
+    var ptrler = new List<FPackageIndex>(sk.Sockets);
+    if (sk.Skeleton.TryLoad<USkeleton>(out var iskelet)) ptrler.AddRange(iskelet.Sockets);
+    foreach (var p in ptrler)
+    {
+        if (p.Load() is not { } s) continue;
+        var yer = s.GetOrDefault("RelativeLocation", FVector.ZeroVector);
+        var don = s.GetOrDefault("RelativeRotation", FRotator.ZeroRotator);
+        var boy = s.GetOrDefault("RelativeScale", FVector.OneVector);
+        dizi.Add(new JObject
+        {
+            ["ad"] = s.GetOrDefault("SocketName", default(FName)).Text,
+            ["kemik"] = s.GetOrDefault("BoneName", default(FName)).Text,
+            ["yer"] = new JArray(yer.X, yer.Y, yer.Z),
+            ["don"] = new JArray(don.Pitch, don.Yaw, don.Roll),
+            ["boy"] = new JArray(boy.X, boy.Y, boy.Z)
+        });
+    }
+    return dizi;
+}
+
+void SahneKesif(List<string> kimlikler)
+{
+    foreach (var id in kimlikler)
+    {
+        var (mesh, malzeme, veri) = Tara(id, 4);
+        Not($"### {id}: {mesh.Count} model, {malzeme.Count} malzeme, {veri.Count} veri");
+        foreach (var f in tumu.Where(f => f.NameWithoutExtension.Equals(id, StringComparison.OrdinalIgnoreCase)).Take(4)) Not($"  tanım {f.Path}");
+        foreach (var m in mesh.Take(26))
+        {
+            var kemik = m is USkeletalMesh sk ? sk.ReferenceSkeleton.FinalRefBoneInfo.Length : 0;
+            Not($"  model {m.ExportType} {m.GetPathName()[..Math.Min(150, m.GetPathName().Length)]} {Boyut(m) / 1024}KB kemik={kemik}");
+            foreach (var y in Yuvalar(m)) Not($"     yuva {y["yuva"]} = {y["ad"]}");
+            if (id.StartsWith("CarBody") || id.StartsWith("Pickaxe"))
+                foreach (var s in Soketler(m).Where(s => Regex.IsMatch((string)s["ad"]!, "wheel|hand|attach|grip", RegexOptions.IgnoreCase)).Take(12)) Not("     soket " + s.ToString(Formatting.None));
+        }
+        foreach (var v in veri.Take(3))
+        {
+            var t = v.ToString(Formatting.None);
+            Not($"  veri {t.Length}: {string.Join(" ", refRx.Matches(t).Select(m => m.Groups[1].Value[(m.Groups[1].Value.LastIndexOf('/') + 1)..]).Distinct().Take(26))}");
+        }
+    }
+    void Listele(string baslik, string icinde, string desen, int adet)
+    {
+        var rx = new Regex(desen, RegexOptions.IgnoreCase);
+        var l = tumu.Where(f => f.Extension == "uasset" && f.Path.Contains(icinde, StringComparison.OrdinalIgnoreCase) && rx.IsMatch(f.NameWithoutExtension)).Select(f => f.NameWithoutExtension).Distinct().OrderBy(x => x.Length).ThenBy(x => x).ToList();
+        Not($"LISTE {baslik} {l.Count}: {string.Join(" ", l.Take(adet))}");
+    }
+    Listele("otur", "Anim", "(sit|lean|throne|lounge|chill|perch).*(CMM|_M$|_Male|MaleM|M_)|CMM.*(sit|lean|throne|lounge|perch)", 150);
+    Listele("dur", "Anim", "(FrontEnd|Frontend|Lobby|Locker).*(idle|pose)|(arms?cross|crossed|bossup|villain|shoulder).*", 150);
+    Listele("kazma", "Anim", "(pickaxe|harvest).*(idle|pose|relax)", 60);
+    Listele("yoldas", "Companion", "(sit|idle|stand|pose)", 80);
+    Listele("esya", "Environment", "^SM_.*(NeonCity|Garage|Mechanic|TireStack|Tires|JerryCan|TrafficCone|Speaker|Arcade|NeonSign|Workbench|CarLift)", 170);
+    Listele("doku", "Environment", "^T_.*(Concrete|Asphalt|WetFloor|Tunnel|Metal_Panel).*_D$", 90);
+}
 
 string Sade(string s) => new string(s.ToLowerInvariant().Normalize(NormalizationForm.FormD).Where(char.IsLetterOrDigit).ToArray()).Replace('ı', 'i');
 
