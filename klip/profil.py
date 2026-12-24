@@ -211,8 +211,8 @@ def yuz_don(hedef):
 
     def yap(iskelet, poz):
         f = yon(iskelet, poz)
-        p = bukum(iskelet, poz, [("neck_01", hizala(f, hedef, 0.35))])
-        p = bukum(iskelet, p, [("head", hizala(yon(iskelet, p), hedef, 0.92))])
+        p = bukum(iskelet, poz, [("neck_01", hizala(f, hedef, 0.40))])
+        p = bukum(iskelet, p, [("head", hizala(yon(iskelet, p), hedef, 1.0))])
         if len(iskelet) > 120:
             yaz(f"  yüz yönü {np.round(f, 2)} → {np.round(yon(iskelet, p), 2)}")
         return p
@@ -266,7 +266,10 @@ def zirh_malzeme(j, depo):
         ayir = ag.nodes.new("ShaderNodeSeparateColor")
         ag.links.new(dokunode(ag, fx).outputs["Color"], ayir.inputs[0])
         if "Hair" in ad:
-            desen = renk_karis(ag, 1.0, taban, (1.5, 1.2, 1.9), "MULTIPLY")
+            ton = ag.nodes.new("ShaderNodeSeparateColor")
+            ag.links.new(taban, ton.inputs[0])
+            mavi = matematik(ag, "DIVIDE", ton.outputs[2], matematik(ag, "ADD", ton.outputs[0], 0.02, kis=False))
+            desen = renk_karis(ag, aralik(ag, mavi, 2.0, 3.6), (0, 0, 0), renk_karis(ag, 1.0, taban, (1.5, 1.15, 1.9), "MULTIPLY"))
         else:
             n = matematik(ag, "MULTIPLY", gurul(ag, 7.5, 1.5, 0.5), 64.0)
             a = matematik(ag, "MULTIPLY_ADD", matematik(ag, "SINE", n), 0.5, 0.5)
@@ -609,7 +612,7 @@ def zemin_malzeme(veri):
     c = kaplama(ag, "T_PolishedConcrete_DarkGrey", veri, 0.22) or kaplama(ag, "T_Neo_SmoothConcrete_Dark", veri, 0.22)
     if c is None:
         c = renk_karis(ag, gurul(ag, 0.9, 6), (0.05, 0.05, 0.055), (0.10, 0.10, 0.11))
-    c = renk_karis(ag, 1.0, c, (0.42, 0.42, 0.48), "MULTIPLY")
+    c = renk_karis(ag, 1.0, c, (0.78, 0.78, 0.92), "MULTIPLY")
     c = carpim(ag, c, gurul(ag, 0.35, 5, 0.8), 0.6, 1.2)
     islak = aralik(ag, gurul(ag, 0.28, 4, 1.1), 0.46, 0.56)
     leke = aralik(ag, gurul(ag, 1.7, 5, 1.5), 0.62, 0.72)
@@ -803,7 +806,7 @@ def garaj(veri, kol):
             u = no / 14
             boy = 0.16 + 2.3 * (abs(math.sin(no * 1.9 + 0.7) * math.cos(no * 0.83 + 0.4 * s)) ** 0.9) * (1 - 0.45 * u)
             x = s * (2.78 + 2.64 * u)
-            kutu("ses_cubuk", (x, 9.66, 1.95), (0.088, 0.05, boy), isik_malzeme("ses_cubuk", gecis(0.5 + x / 11.5), 5.0), kol)
+            kutu("ses_cubuk", (x, 9.66, 1.95), (0.088, 0.05, boy), isik_malzeme("ses_cubuk", gecis(0.5 + x / 11.5), 7.0), kol)
     esya_koy(veri, "SM_Garage_TireRack_A", 8.1, 2.2, -90, kol, depo)
     esya_koy(veri, "SM_Garage_TirePile_C", -7.5, 5.2, 40, kol, depo)
     esya_koy(veri, "SM_Garage_EngineLift_A", 7.4, 12.5, -60, kol, depo)
@@ -879,17 +882,10 @@ def boru_duvar(ad, x, y, r, z0, z1, mal, kol, kapak=False, n=96):
     return o
 
 
-def vitrin(veri, x, y, taban, yuk, kol):
+def vitrin(veri, x, y, taban, yuk, boy, kol):
     once = set(kol.objects)
     koyu, _, b = yeni_malzeme("vitrin_metal")
     b.inputs["Base Color"].default_value, b.inputs["Metallic"].default_value, b.inputs["Roughness"].default_value = (0.016, 0.016, 0.022, 1), 0.9, 0.26
-    r = 0.33
-    for z0, z1, q in ((0, 0.06, r + 0.09), (0.06, taban, r + 0.03), (taban + yuk, taban + yuk + 0.12, r + 0.03)):
-        boru_duvar("vitrin_govde", x, y, q, z0, z1, koyu, kol, True)
-    for z, t in ((0.075, 0.55), (taban - 0.03, 0.30), (taban + yuk + 0.02, 0.62)):
-        boru_duvar("vitrin_isik", x, y, r + 0.036, z, z + 0.018, isik_malzeme("vitrin_isik", gecis(t), 8), kol)
-    boru_duvar("vitrin_zemin", x, y, r * 0.80, taban, taban + 0.012, isik_malzeme("vitrin_zemin", (0.30, 0.42, 1.0), 2.2), kol, True)
-    cam = boru_duvar("vitrin_cam", x, y, r, taban, taban + yuk, cam_malzeme(), kol)
     p = veri["kazma"]
     kazma, depo = model_al(p, kol), {}
     for o in kazma:
@@ -897,8 +893,19 @@ def vitrin(veri, x, y, taban, yuk, kol):
     a, b = sinir(kazma)
     cekirdek = Vector((C @ kemikler(p["iskelet"])["dyn_centroidShard"])[:3, 3])
     orta = Vector((a + b) / 2)
-    m = Matrix.Translation((x, y, taban + yuk / 2)) @ Matrix.Rotation(math.radians(9), 4, "Y") @ Matrix.Rotation(math.radians(-62), 4, "Z") @ Matrix.Scale(min(1.0, (yuk - 0.12) / (b[2] - a[2])), 4) @ Matrix.Translation(-orta)
+    m = Matrix.Rotation(math.radians(9), 4, "Y") @ Matrix.Rotation(math.radians(-80), 4, "Z") @ Matrix.Scale(boy, 4) @ Matrix.Translation(-orta)
     tasi(kazma, m)
+    a, b = sinir(kazma)
+    kay = Matrix.Translation((x - (a[0] + b[0]) / 2, y - (a[1] + b[1]) / 2, taban + yuk / 2 - (a[2] + b[2]) / 2))
+    tasi(kazma, kay)
+    m = kay @ m
+    r = max(math.hypot(q.co.x - x, q.co.y - y) for o in kazma for q in o.data.vertices) + 0.025
+    for z0, z1, q in ((0, 0.06, r + 0.09), (0.06, taban, r + 0.03), (taban + yuk, taban + yuk + 0.12, r + 0.03)):
+        boru_duvar("vitrin_govde", x, y, q, z0, z1, koyu, kol, True)
+    for z, t in ((0.075, 0.55), (taban - 0.03, 0.30), (taban + yuk + 0.02, 0.62)):
+        boru_duvar("vitrin_isik", x, y, r + 0.036, z, z + 0.018, isik_malzeme("vitrin_isik", gecis(t), 8), kol)
+    boru_duvar("vitrin_zemin", x, y, r * 0.80, taban, taban + 0.012, isik_malzeme("vitrin_zemin", (0.30, 0.42, 1.0), 2.2), kol, True)
+    cam = boru_duvar("vitrin_cam", x, y, r, taban, taban + yuk, cam_malzeme(), kol)
     u = m @ cekirdek
     bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=0.030, location=u)
     o = bpy.context.object
@@ -920,7 +927,7 @@ def vitrin(veri, x, y, taban, yuk, kol):
         alici.objects.link(o)
     ust.light_linking.receiver_collection = yan.light_linking.receiver_collection = alici
     a, b = sinir(kazma)
-    yaz(f"  vitrin kazma {np.round(a, 2)} … {np.round(b, 2)}, çekirdek {np.round(u, 2)}, en uzak {max(math.hypot(v.co.x - x, v.co.y - y) for o in kazma for v in o.data.vertices):.2f}/{r}")
+    yaz(f"  vitrin kazma {np.round(a, 2)} … {np.round(b, 2)}, çekirdek {np.round(u, 2)}, cam yarıçapı {r:.2f}, tavan boşluğu {taban + yuk - b[2]:.2f}")
     return [o for o in kol.objects if o not in once], kazma, cam
 
 
@@ -989,7 +996,7 @@ def isiklar(kol):
     alan((-6.8, -2.6, 2.5), (-2.4, 1.2, 0.8), (3.0, 1.6), (0.06, 0.45, 1.0), 420, kol)
     alan((6.8, -2.4, 2.4), (2.6, 1.0, 0.7), (3.0, 1.6), (1.0, 0.08, 0.50), 380, kol)
     for y, t in ((13.5, 0.15), (13.5, 0.85), (21, 0.35), (21, 0.65), (30, 0.5)):
-        alan(((t - 0.5) * 14, y, 3.9), ((t - 0.5) * 20, y + 2.0, 0.6), (2.6, 2.6), gecis(t), 260, kol)
+        alan(((t - 0.5) * 14, y, 3.9), ((t - 0.5) * 20, y + 2.0, 0.6), (2.6, 2.6), gecis(t), 620, kol)
     yeni = []
     for x, hx, t in ((-6.4, -1.6, 0.04), (-4.6, -5.6, 0.12), (-2.9, 1.9, 0.30), (2.9, -1.9, 0.72), (4.6, 5.6, 0.90), (6.4, 1.6, 0.97)):
         yeni.append(huzme((x, 7.9, 4.35), (hx, 6.6, 0.0), 0.62, gecis(t), 0.85, kol))
@@ -1174,7 +1181,7 @@ def ana():
     SAHNE_Z = 0.20
     isler = {
         "banner": dict(boyut=(2040, 720), poz="IdleSit_MM_02_Anim@0.1", insan=(0.12, -3.85, 4), kopek=(0.93, -3.75, -16, SAHNE_Z), san=(-3.62, 1.75, -60), mac=(3.78, 1.35, -121), kam=(0.10, -8.8, 1.02)),
-        "pfp": dict(boyut=(1200, 1200), poz="Idle_StandingLeaning_A_CMM@0.1", insan=(-0.05, 0.0, -14), kopek=(0.45, 0.24, -18, 0.745), san=(-1.75, 5.3, -80), mac=(1.75, 5.2, -101), kam=(0.0, -2.7, 1.5)),
+        "pfp": dict(boyut=(1200, 1200), poz="Idle_StandingLeaning_A_CMM@0.1", insan=(-0.05, 0.0, -14), kopek=(0.52, 0.46, -18, 0.745), san=(-1.75, 5.3, -80), mac=(1.75, 5.2, -101), kam=(0.0, -2.7, 1.5)),
     }
     isler = {k: q for k, q in isler.items() if IS in ("hepsi", k)}
     kisiler, kutular = {}, {}
@@ -1188,17 +1195,17 @@ def ana():
         q["kisi_z"] = SAHNE_Z if ad == "banner" else 0.0
         if ad == "banner":
             oy = max(oy, -0.02)
-            kutular[ad] = kasa(x - oy * math.sin(math.radians(yon)), y + oy * math.cos(math.radians(yon)) + 0.03, 0.74, 0.50, z + 0.022, kol)
+            kutular[ad] = kasa(x - oy * math.sin(math.radians(yon)), y + oy * math.cos(math.radians(yon)) + 0.07, 0.74, 0.50, z + 0.012, kol)
             for o in kutular[ad]:
                 o.location.z += SAHNE_Z
             mal = bpy.data.materials.new("sahne_ust")
             mal, _, b_ = yeni_malzeme("sahne_ust")
             b_.inputs["Base Color"].default_value, b_.inputs["Roughness"].default_value, b_.inputs["Metallic"].default_value = (0.010, 0.010, 0.015, 1), 0.14, 0.3
             kutular[ad] += [boru_duvar("sahne_on", 0.42, -3.8, 1.35, 0, SAHNE_Z, mal, kol, True, 160), boru_duvar("sahne_on_isik", 0.42, -3.8, 1.358, SAHNE_Z - 0.075, SAHNE_Z - 0.045, isik_malzeme("sahne_on_isik", (0.45, 0.35, 1.0), 6), kol, n=160)]
-            v_, _, cam = vitrin(veri, -1.10, -1.75, 0.34, 1.42, kol)
+            v_, _, cam = vitrin(veri, -1.12, -1.70, 0.34, 1.42, 0.92, kol)
         else:
-            kutular[ad] = kasa(0.50, 0.26, 0.60, 0.54, 0.74, kol)
-            v_, _, cam = vitrin(veri, -0.66, 1.35, 0.72, 1.36, kol)
+            kutular[ad] = kasa(0.57, 0.48, 0.56, 0.50, 0.74, kol)
+            v_, _, cam = vitrin(veri, -0.68, 1.40, 0.62, 1.80, 1.0, kol)
         kutular[ad] += v_
         q["cam"] = cam
         kisiler[ad] = insan
@@ -1266,7 +1273,7 @@ def ana():
             o.hide_viewport = False
         if PLAN:
             yaz(f"{ad} yerleşim\n{metin}")
-        ciz(ad, *q["boyut"], ORNEK, pus, satir, {"K": (anahtar, 0.25 if ad == "banner" else 0.28)}, 0.185 if ad == "banner" else 0.20, huzmeler + tozlar + [q["cam"]])
+        ciz(ad, *q["boyut"], ORNEK, pus, satir, {"K": (anahtar, 0.25 if ad == "banner" else 0.28)}, 0.215 if ad == "banner" else 0.225, huzmeler + tozlar + [q["cam"]])
     with open(os.path.join(CIKTI, "klip_profil.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(notlar))
 
