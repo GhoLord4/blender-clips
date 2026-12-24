@@ -63,7 +63,7 @@ var aracId = Parca(0, "CarBody_RunwayBook");
 var renk = Parca(1, "default");
 var tekerId = Parca(2, "default");
 var haritaAdi = Ortam("HARITA", "Vega_Terrain");
-var bolge = Ortam("BOLGE", "Bluebell Bluffs");
+var bolge = Ortam("BOLGE", "-42400;-96400");
 var yaricap = float.Parse(Ortam("YARICAP", "130"), CultureInfo.InvariantCulture) * 100f;
 var kesif = Ortam("KESIF", "") == "1";
 var enCokMesh = int.Parse(Ortam("EN_COK_MESH", "650"));
@@ -270,6 +270,14 @@ var secenek = new ExportOptions(
     exportMaterials: false,
     exportMorphTargets: false);
 
+var secenekTam = new ExportOptions(
+    meshFormat: EMeshFormat.Gltf2,
+    naniteMeshFormat: ENaniteMeshFormat.NaniteOnly,
+    meshQuality: EMeshQuality.Highest,
+    materialDepth: EMaterialDepth.AllLayersNoRef,
+    exportMaterials: false,
+    exportMorphTargets: false);
+
 var dokular = new ConcurrentDictionary<string, Lazy<string>>();
 var dokuHata = new ConcurrentDictionary<string, int>();
 var cizmeRx = new Regex("decal|shadow_?proxy|_FX|flames|smoke|graybox|_proto_|collision|hemicylinder|corona|glow|lightcone|occlu|bugs|splinetest|^cube$|^plane$|^sphere$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -316,6 +324,8 @@ static int StableHash(string s)
 
 var renkRx = new Regex(CMaterialParams2.RegexDiffuse, RegexOptions.IgnoreCase | RegexOptions.Compiled);
 var normalRx = new Regex(CMaterialParams2.RegexNormals, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+var bosDokuRx = new Regex("^(T_BlackUserInterface|T_All_White|T_BaseColor|T_(White|Black|Grey|Gray|Midgrey|FlatGrey|FlatGray|Default)[A-Za-z0-9_]*|Default[A-Za-z0-9_]*|White[A-Za-z0-9_]*|Black[A-Za-z0-9_]*|AD_Swatch[A-Za-z0-9_]*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+var gercekDokuRx = new Regex("(_D|_BC|_Diffuse|_BaseColor|_Color|_Albedo)([0-9]{0,2}|_[A-Z])$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
 JObject MalzemeYaz(UMaterialInterface m, int boy, bool hepsi)
 {
@@ -334,6 +344,18 @@ JObject MalzemeYaz(UMaterialInterface m, int boy, bool hepsi)
     }
     var renkT = Bul(CMaterialParams2.Diffuse[0], CMaterialParams2.FallbackDiffuse)
                 ?? p.GetTexturesByRegex(renkRx).FirstOrDefault(x => x.SRGB && !normalRx.IsMatch(x.Name));
+    if (!hepsi && (renkT is null || bosDokuRx.IsMatch(renkT.Name)))
+    {
+        renkT = null;
+        foreach (var (ad, yol) in p.Textures.OrderBy(x => Regex.IsMatch(x.Key, "diff|base|color|albedo", RegexOptions.IgnoreCase) ? 0 : 1))
+        {
+            if (Regex.IsMatch(ad, "impostor|snow|ice|moss|emis|normal|noise|mask|detail|sand", RegexOptions.IgnoreCase)) continue;
+            if (!yol.TryLoad<UTexture2D>(out var x) || !x.SRGB || bosDokuRx.IsMatch(x.Name) || !gercekDokuRx.IsMatch(x.Name)) continue;
+            renkT = x;
+            break;
+        }
+        j["aranan"] = string.Join(", ", p.Textures.Select(x => $"{x.Key}={x.Value.Name}").Take(30));
+    }
     if (renkT is not null) t["renk"] = DokuYaz(renkT, boy, alfa || hepsi);
     if (Bul(CMaterialParams2.Normals[0], CMaterialParams2.FallbackNormals) is { } n) t["normal"] = DokuYaz(n, boy, false);
     foreach (var ad in new[] { "SpecularMasks", "ORM", "MRO", "SRO", "SRM", "Main_ORM", "Base_ORM", "PackedTexture", "MRAE", "Specular" })
@@ -383,13 +405,13 @@ ExporterBase? Yazici(UObject mesh) => mesh switch
     _ => null
 };
 
-async Task<Dictionary<string, string>> DisaAktar(IEnumerable<ExporterBase> yazicilar, string klasor)
+async Task<Dictionary<string, string>> DisaAktar(IEnumerable<ExporterBase> yazicilar, string klasor, ExportOptions? ayar = null)
 {
     var oturum = new ExportSession { MaxDegreeOfParallelism = Environment.ProcessorCount };
     foreach (var y in yazicilar) oturum.Add(y);
     var sonuc = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     var hata = 0;
-    foreach (var r in await oturum.RunAsync(Path.Combine(cikti, klasor), secenek))
+    foreach (var r in await oturum.RunAsync(Path.Combine(cikti, klasor), ayar ?? secenek))
     {
         var glb = r.DiskFilePaths?.FirstOrDefault(x => x.EndsWith(".glb", StringComparison.OrdinalIgnoreCase));
         if (r.Success && glb is not null) sonuc[r.ObjectPath] = Path.GetRelativePath(cikti, glb).Replace('\\', '/');
@@ -816,7 +838,7 @@ async Task<JObject> HaritaCek()
 
     if (kesif)
     {
-        AraziTara(seviye, bolgeler);
+        if (Ortam("TARA", "") == "1") AraziTara(seviye, bolgeler);
     }
 
     var yakin = new List<UWorld> { dunya };
@@ -990,7 +1012,20 @@ async Task<JObject> HaritaCek()
     var yazicilar = new Dictionary<string, ExporterBase>();
     foreach (var (yol, mesh) in alinan)
         if (Yazici(mesh) is { } y) yazicilar[yol] = y;
-    var dosyalar = await DisaAktar(yazicilar.Values.Concat(ozel.Select(x => x.Yazici)), "harita");
+    var bitkiRx = new Regex("tree|bush|hedge|pine|palm|shrub|fern|alder|oak|willow|cypress|foliage|plant|grass|banana", RegexOptions.IgnoreCase);
+    var butce = 9_000_000L;
+    var ayrintili = new HashSet<string>();
+    foreach (var yol in yazicilar.Keys.OrderBy(k => meshler[k].Uzak))
+    {
+        if (alinan[yol] is not UStaticMesh { RenderData.NaniteResources: { NumInputTriangles: > 0 } nr }) continue;
+        var ust = bitkiRx.IsMatch(yol) ? 420_000 : Regex.IsMatch(yol, "rock|cliff|boulder", RegexOptions.IgnoreCase) ? 60_000 : 24_000;
+        if (nr.NumInputTriangles > ust || nr.NumInputTriangles > butce) continue;
+        butce -= nr.NumInputTriangles;
+        ayrintili.Add(yol);
+    }
+    var dosyalar = await DisaAktar(yazicilar.Where(x => !ayrintili.Contains(x.Key)).Select(x => x.Value).Concat(ozel.Select(x => x.Yazici)), "harita");
+    foreach (var (k, v) in await DisaAktar(yazicilar.Where(x => ayrintili.Contains(x.Key)).Select(x => x.Value), "ayrinti", secenekTam)) dosyalar[k] = v;
+    Not($"ayrıntılı model: {ayrintili.Count}, üçgen {9_000_000L - butce}");
     Not($"yazılan harita modeli: {dosyalar.Count}");
 
     var meshJ = new JObject();
@@ -1029,8 +1064,10 @@ async Task<JObject> HaritaCek()
             var nanit = alinan[yol] is UStaticMesh { RenderData.NaniteResources: { } nr } ? nr.NumInputTriangles : 0;
             Not($"PARCA {adet}x {yol[(yol.LastIndexOf('.') + 1)..]} nanit={nanit} : {string.Join(" | ", yazi.Take(4))}");
         }
+        foreach (var j in malzemeJ.Values.Where(j => j["aranan"] is not null))
+            Not($"ARANAN {j["ad"]} bulunan={Path.GetFileName((string?)j["doku"]?["renk"] ?? "-")} : {((string)j["aranan"]!)[..Math.Min(420, ((string)j["aranan"]!).Length)]}");
         foreach (var j in malzemeJ.Values.Where(j => Regex.IsMatch((string?)j["ad"] ?? "", "leaves|leaf|grass|bush", RegexOptions.IgnoreCase)).Take(10))
-            Not($"YAPRAK {j["ad"]} {string.Join(",", ((JObject?)j["renkler"])?.Properties().Where(p => Regex.IsMatch(p.Name, "color|tint|leaf|leaves", RegexOptions.IgnoreCase) && !Regex.IsMatch(p.Name, "snow|ice|emis|flower", RegexOptions.IgnoreCase)).Take(26).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(v => ((float)v).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])}");
+            Not($"YAPRAK {j["ad"]} [{((JObject?)j["renkler"])?.Count}] {string.Join(",", ((JObject?)j["renkler"])?.Properties().Where(p => Regex.IsMatch(p.Name, "color|tint|leaf|leaves", RegexOptions.IgnoreCase) && !Regex.IsMatch(p.Name, "snow|ice|emis|flower", RegexOptions.IgnoreCase)).Take(26).Select(p => $"{p.Name}={string.Join(";", p.Value.Take(3).Select(v => ((float)v).ToString("F2", CultureInfo.InvariantCulture)))}") ?? [])}");
     }
     foreach (var x in dokuHata.OrderByDescending(x => x.Value).Take(12)) Not($"doku hatası {x.Value}x {x.Key}");
 

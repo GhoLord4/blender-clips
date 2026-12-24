@@ -12,7 +12,7 @@ on:
         default: test
       bolge:
         description: "harita bölgesi (isim ya da x;y)"
-        default: "Bluebell Bluffs"
+        default: "-42400;-96400"
       harita:
         description: "harita dosyası"
         default: "Vega_Terrain"
