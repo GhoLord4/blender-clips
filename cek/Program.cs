@@ -354,7 +354,7 @@ JObject MalzemeYaz(UMaterialInterface m, int boy, bool hepsi)
             renkT = x;
             break;
         }
-        j["aranan"] = string.Join(", ", p.Textures.Select(x => $"{x.Key}={x.Value.Name}").Take(30));
+        j["aranan"] = string.Join(", ", p.Textures.Select(x => $"{x.Key}={(x.Value.TryLoad<UTexture>(out var bak) ? bak.Name : "?")}").Take(30));
     }
     if (renkT is not null) t["renk"] = DokuYaz(renkT, boy, alfa || hepsi);
     if (Bul(CMaterialParams2.Normals[0], CMaterialParams2.FallbackNormals) is { } n) t["normal"] = DokuYaz(n, boy, false);
