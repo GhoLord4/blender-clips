@@ -104,6 +104,14 @@ jobs:
           set -o pipefail
           ~/blender/blender -b render/sahne.blend --python-exit-code 1 -P klip/klip.py -- test 2>&1 | grep "sn\]\|Error\|Traceback\|line " | tee test.txt
           bash klip/post.sh test
+      - name: Hızlı deneme
+        if: inputs.mod == 'kesif'
+        env:
+          CIKTI: render
+          HIZLI: "1"
+        run: |
+          set -o pipefail
+          ~/blender/blender -b render/sahne.blend --python-exit-code 1 -P klip/klip.py -- test 2>&1 | grep -v "^Fra:\|^Saved\|^ Time" | tee test.txt
       - name: Testi Discord'a at
         if: inputs.mod == 'test'
         env:

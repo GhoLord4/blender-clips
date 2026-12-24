@@ -589,7 +589,7 @@ UMaterialInterface Ana(UMaterialInterface m)
     return m;
 }
 
-JArray AraziYaz(ULevel seviye, FVector merkez, float yaricap)
+JArray AraziYaz(ULevel seviye, FVector merkez, float yaricap, JObject araziBilgi)
 {
     var liste = new JArray();
     var katmanlar = new Dictionary<string, long>();
@@ -610,6 +610,15 @@ JArray AraziYaz(ULevel seviye, FVector merkez, float yaricap)
             var dx = Math.Max(0, Math.Max(kose.X - merkez.X, merkez.X - kose.X - boy));
             var dy = Math.Max(0, Math.Max(kose.Y - merkez.Y, merkez.Y - kose.Y - boy));
             if (dx * dx + dy * dy > yaricap * yaricap * 7f) continue;
+            if (araziBilgi.Count == 0 && vekil.LandscapeMaterial is { IsNull: false } am && am.TryLoad<UMaterialInterface>(out var arm))
+            {
+                var ap = new CMaterialParams2();
+                arm.GetParams(ap, EMaterialDepth.AllLayersNoRef);
+                araziBilgi["malzeme"] = arm.Name;
+                araziBilgi["anahtar"] = new JArray(ap.Switches.Where(x => x.Value).Select(x => x.Key));
+                araziBilgi["renkler"] = new JObject(ap.Colors.Where(x => Regex.IsMatch(x.Key, "^(GL|Farm|Coastal|Boreal|Autumn|Yellow|Moss)_C[A-D]$|^SandColor")).Select(x => new JProperty(x.Key, new JArray(x.Value.R, x.Value.G, x.Value.B))));
+                Not($"arazi malzemesi: {arm.Name}, açık: {string.Join(", ", ap.Switches.Where(x => x.Value).Select(x => x.Key))}");
+            }
             try
             {
                 using var dto = new LandscapeMeshDto(parca, secenek);
@@ -749,7 +758,8 @@ async Task<JObject> HaritaCek()
     }
     var vista = bolumler.Where(b => b.Mesh.RenderData!.Bounds!.BoxExtent.X > 40000).ToList();
     foreach (var b in vista) ozel.Add((new StaticMeshExporter(b.Mesh), b.T, "vista", new JArray()));
-    var araziler = AraziYaz(seviye, merkez, yaricap);
+    var araziBilgi = new JObject();
+    var araziler = AraziYaz(seviye, merkez, yaricap, araziBilgi);
 
     float Uzaklik(FVector v) => MathF.Sqrt((v.X - merkez.X) * (v.X - merkez.X) + (v.Y - merkez.Y) * (v.Y - merkez.Y));
 
@@ -918,6 +928,7 @@ async Task<JObject> HaritaCek()
         ["merkez"] = new JArray(merkez.X, merkez.Y, merkez.Z),
         ["yaricap"] = yaricap / 100f,
         ["arazi"] = araziler,
+        ["arazi_bilgi"] = araziBilgi,
         ["modeller"] = meshJ,
         ["malzemeler"] = new JObject(malzemeJ.Select(x => new JProperty(x.Key, x.Value))),
         ["kopyalar"] = new JArray(kopyalar.Where(k => meshJ[k.Mesh] is not null).Select(k => new JObject { ["m"] = k.Mesh, ["t"] = Matris(k.T), ["u"] = new JArray(k.Ustune) })),

@@ -163,10 +163,10 @@ def renk_karis(ag, oran, a, b, tur="MIX"):
     return n.outputs[2]
 
 
-def normal_bagla(ag, bsdf, im, guc=1.0):
-    t = dokunode(ag, im)
+def normal_bagla(ag, bsdf, im, guc=1.0, kaynak=None):
+    kaynak = kaynak or dokunode(ag, im).outputs["Color"]
     ayir = ag.nodes.new("ShaderNodeSeparateColor")
-    ag.links.new(t.outputs["Color"], ayir.inputs[0])
+    ag.links.new(kaynak, ayir.inputs[0])
     ters = matematik(ag, "SUBTRACT", 1.0, ayir.outputs[1])
     birles = ag.nodes.new("ShaderNodeCombineColor")
     ag.links.new(ayir.outputs[0], birles.inputs[0])
@@ -241,10 +241,73 @@ def harita_malzeme(yol, bilgi, depo):
     return m
 
 
-def arazi_malzeme():
+KATMAN = [
+    (r"visibility", None, 0),
+    (r"biome[ab]_|biomed_", (0.092, 0.165, 0.014), 1),
+    (r"snow|frost|\bice|winter", (0.78, 0.84, 0.93), 0),
+    (r"bluebell", (0.10, 0.17, 0.42), 1),
+    (r"farm|wheat|yellow|autumn", (0.20, 0.27, 0.02), 1),
+    (r"grass|meadow|moss|fairway|green|lawn|field", (0.085, 0.19, 0.016), 1),
+    (r"sand|beach|desert|salt", (0.62, 0.46, 0.24), 0),
+    (r"asphalt|road|street|concrete", (0.055, 0.055, 0.06), 0),
+    (r"rock|cliff|stone|scree|gravel", (0.27, 0.24, 0.21), 0),
+    (r"dirt|mud|soil|forest|path|trail|ground", (0.20, 0.125, 0.062), 0),
+]
+
+
+def katman_renk(ad, karli):
+    if re.search("biomec", ad, re.I):
+        return ((0.78, 0.84, 0.93), 0) if karli else ((0.115, 0.15, 0.02), 1)
+    for desen, renk, cim in KATMAN:
+        if re.search(desen, ad, re.I):
+            return renk, cim
+    return (0.10, 0.18, 0.03), 0
+
+
+def arazi_kur(liste, kol, mal, karli):
+    for p in liste:
+        ham = np.fromfile(os.path.join(KOK, p["dosya"]), dtype=np.uint8)
+        nv, ni, nk = np.frombuffer(ham[:12].tobytes(), dtype=np.int32)
+        a = 12
+        co = np.frombuffer(ham[a:a + nv * 12].tobytes(), dtype=np.float32)
+        a += nv * 12
+        ix = np.frombuffer(ham[a:a + ni * 4].tobytes(), dtype=np.int32)
+        a += ni * 4
+        renk, top, cim = np.zeros((nv, 3)), np.zeros(nv), np.zeros(nv)
+        for k in range(nk):
+            w = ham[a:a + nv] / 255.0
+            a += nv
+            c, c2 = katman_renk(p["katman"][k], karli)
+            if c is None:
+                continue
+            renk += w[:, None] * np.array(c)
+            top += w
+            cim += w * c2
+        bos_ = top < 0.02
+        renk = np.where(bos_[:, None], np.array((0.10, 0.18, 0.03)), renk / np.maximum(top, 0.02)[:, None])
+        cim = np.where(bos_, 0, cim / np.maximum(top, 0.02))
+        ag = bpy.data.meshes.new("arazi")
+        nt = ni // 3
+        ag.vertices.add(nv)
+        ag.vertices.foreach_set("co", co)
+        ag.loops.add(ni)
+        ag.loops.foreach_set("vertex_index", ix)
+        ag.polygons.add(nt)
+        ag.polygons.foreach_set("loop_start", np.arange(0, ni, 3, dtype=np.int32))
+        ag.update(calc_edges=True)
+        ag.shade_smooth()
+        oz = ag.color_attributes.new("renk", "FLOAT_COLOR", "POINT")
+        oz.data.foreach_set("color", np.concatenate([renk, np.ones((nv, 1))], 1).astype(np.float32).ravel())
+        oz = ag.attributes.new("cim", "FLOAT", "POINT")
+        oz.data.foreach_set("value", cim.astype(np.float32))
+        ag.materials.append(mal)
+        kol.objects.link(bpy.data.objects.new("arazi", ag))
+
+
+def arazi_malzeme(boyali=False):
     m, ag, bsdf = yeni_malzeme("arazi")
     bsdf.inputs["Roughness"].default_value = 0.92
-    bsdf.inputs["Specular IOR Level"].default_value = 0.15
+    bsdf.inputs["Specular IOR Level"].default_value = 0.2
     geo = ag.nodes.new("ShaderNodeNewGeometry")
 
     def gurultu(olcek, ayrinti):
@@ -253,35 +316,219 @@ def arazi_malzeme():
         ag.links.new(geo.outputs["Position"], n.inputs["Vector"])
         return n.outputs[0]
 
-    cim = renk_karis(ag, aralik(ag, gurultu(0.11, 3), 0.35, 0.65), (0.085, 0.235, 0.028), (0.19, 0.33, 0.042))
-    cim = renk_karis(ag, aralik(ag, gurultu(3.4, 4), 0.42, 0.7), cim, (0.055, 0.155, 0.02))
-    toprak = renk_karis(ag, aralik(ag, gurultu(1.3, 5), 0.3, 0.7), (0.26, 0.165, 0.085), (0.36, 0.25, 0.14))
-    kaya = renk_karis(ag, aralik(ag, gurultu(0.7, 6), 0.35, 0.65), (0.24, 0.215, 0.19), (0.38, 0.34, 0.3))
+    def carp(renk, deger, a, b):
+        g = aralik(ag, deger, 0.3, 0.7)
+        return renk_karis(ag, 1.0, renk, renk_karis(ag, g, (a, a, a), (b, b, b)), "MULTIPLY")
+
+    if boyali:
+        oz = ag.nodes.new("ShaderNodeVertexColor")
+        oz.layer_name = "renk"
+        zemin = carp(carp(oz.outputs[0], gurultu(0.09, 3), 0.84, 1.16), gurultu(2.6, 5), 0.82, 1.14)
+    else:
+        zemin = renk_karis(ag, aralik(ag, gurultu(0.11, 3), 0.35, 0.65), (0.085, 0.235, 0.028), (0.19, 0.33, 0.042))
+        zemin = carp(zemin, gurultu(3.4, 4), 0.7, 1.1)
+    kaya = renk_karis(ag, aralik(ag, gurultu(0.7, 6), 0.35, 0.65), (0.21, 0.185, 0.165), (0.35, 0.31, 0.28))
     ayir = ag.nodes.new("ShaderNodeSeparateXYZ")
     ag.links.new(geo.outputs["Normal"], ayir.inputs[0])
-    yama = aralik(ag, gurultu(0.045, 4), 0.62, 0.7)
-    zemin = renk_karis(ag, yama, cim, toprak)
-    son = renk_karis(ag, aralik(ag, ayir.outputs[2], 0.66, 0.82, ters=True), zemin, kaya)
-    ag.links.new(son, bsdf.inputs["Base Color"])
+    ag.links.new(renk_karis(ag, aralik(ag, ayir.outputs[2], 0.6, 0.76, ters=True), zemin, kaya), bsdf.inputs["Base Color"])
     b = ag.nodes.new("ShaderNodeBump")
-    b.inputs["Strength"].default_value, b.inputs["Distance"].default_value = 0.35, 0.05
+    b.inputs["Strength"].default_value, b.inputs["Distance"].default_value = 0.3, 0.05
     ag.links.new(gurultu(7, 5), b.inputs["Height"])
     ag.links.new(b.outputs[0], bsdf.inputs["Normal"])
     return m
 
 
-def boyali_oran(im):
-    if not im:
-        return None
-    w, h = im.size
-    if w == 0:
-        return None
-    v = np.empty(w * h * 4, dtype=np.float32)
-    im.pixels.foreach_get(v)
-    v = v.reshape(-1, 4)[:: max(1, w * h // 40000), :3]
-    enb, enk = v.max(1), v.min(1)
-    doy = np.where(enb > 0.001, (enb - enk) / np.maximum(enb, 0.001), 0)
-    return float(((enb > 0.45) & (doy < 0.28)).mean()), float(enb.mean())
+def vista_malzeme():
+    m, ag, bsdf = yeni_malzeme("vista")
+    bsdf.inputs["Roughness"].default_value = 1.0
+    bsdf.inputs["Specular IOR Level"].default_value = 0.0
+    geo = ag.nodes.new("ShaderNodeNewGeometry")
+    ayir, yer = ag.nodes.new("ShaderNodeSeparateXYZ"), ag.nodes.new("ShaderNodeSeparateXYZ")
+    ag.links.new(geo.outputs["Normal"], ayir.inputs[0])
+    ag.links.new(geo.outputs["Position"], yer.inputs[0])
+    kaya = renk_karis(ag, aralik(ag, ayir.outputs[2], 0.45, 0.8), (0.23, 0.24, 0.27), (0.30, 0.36, 0.26))
+    kar = matematik(ag, "MULTIPLY", aralik(ag, yer.outputs[2], 60, 170), aralik(ag, ayir.outputs[2], 0.35, 0.65))
+    renk = renk_karis(ag, kar, kaya, (0.80, 0.86, 0.94))
+    kam = ag.nodes.new("ShaderNodeCameraData")
+    ag.links.new(renk_karis(ag, matematik(ag, "MULTIPLY", aralik(ag, kam.outputs[2], 200, 1800), 0.62), renk, (0.52, 0.68, 0.88)), bsdf.inputs["Base Color"])
+    return m
+
+
+def sayi(j, ad, yoksa):
+    try:
+        x = float((j.get("sayilar") or {}).get(ad, yoksa))
+        return x if math.isfinite(x) else yoksa
+    except (TypeError, ValueError):
+        return yoksa
+
+
+def param_renk(j, ad, yoksa):
+    v = (j.get("renkler") or {}).get(ad)
+    try:
+        c = [float(x) for x in v[:3]]
+        return c if all(math.isfinite(x) for x in c) else yoksa
+    except (TypeError, ValueError):
+        return yoksa
+
+
+def kanallar(ag, im):
+    t = dokunode(ag, im)
+    ayir = ag.nodes.new("ShaderNodeSeparateColor")
+    ag.links.new(t.outputs["Color"], ayir.inputs[0])
+    return ayir.outputs[0], ayir.outputs[1], ayir.outputs[2], t.outputs["Alpha"]
+
+
+def on_mu(ag):
+    k = ag.nodes.new("ShaderNodeTexCoord")
+    ayir = ag.nodes.new("ShaderNodeSeparateXYZ")
+    ag.links.new(k.outputs["Object"], ayir.inputs[0])
+    return matematik(ag, "GREATER_THAN", ayir.outputs[0], 0.0)
+
+
+def boya_malzeme(ag, bsdf, j, boya):
+    renk = boya or param_renk(j, "BaseColor", [0.3, 0.3, 0.3])
+    kat = ag.nodes.new("ShaderNodeLayerWeight")
+    kat.inputs[0].default_value = 0.35
+    koyu = [x * 0.42 for x in renk]
+    acik = [min(1, x * 1.12 + 0.004) for x in renk]
+    ag.links.new(renk_karis(ag, kat.outputs[1], acik, koyu), bsdf.inputs["Base Color"])
+    bsdf.inputs["Metallic"].default_value = sayi(j, "Metallic_TeamColor", 0.7) * 0.75
+    bsdf.inputs["Roughness"].default_value = sayi(j, "Rough_TeamColor", 0.4) * 0.85
+    bsdf.inputs["Coat Weight"].default_value = 1.0
+    bsdf.inputs["Coat Roughness"].default_value = 0.03
+    bsdf.inputs["Coat IOR"].default_value = 1.6
+
+
+def sase_malzeme(ag, bsdf, j, tum):
+    im = resim(tum.get("BaseColor") or tum.get("PM_Diffuse"), True)
+    renk = dokunode(ag, im).outputs["Color"] if im else None
+    paket = resim(tum.get("ChassisTextures"), False)
+    if paket:
+        puruz, ao, metal, _ = kanallar(ag, paket)
+        ag.links.new(puruz, bsdf.inputs["Roughness"])
+        ag.links.new(metal, bsdf.inputs["Metallic"])
+        if renk is not None:
+            gri = ag.nodes.new("ShaderNodeCombineColor")
+            for i in range(3):
+                ag.links.new(ao, gri.inputs[i])
+            renk = renk_karis(ag, 0.8, renk, gri.outputs[0], "MULTIPLY")
+    maske = resim(tum.get("Masks"), False)
+    if maske and renk is not None:
+        _, _, fren, _ = kanallar(ag, maske)
+        renk = renk_karis(ag, fren, renk, param_renk(j, "Brake_Color", [0.6, 0, 0]))
+    if renk is not None:
+        ag.links.new(renk, bsdf.inputs["Base Color"])
+    nim = resim(tum.get("Normal") or tum.get("PM_Normals"), False)
+    if nim:
+        normal_bagla(ag, bsdf, nim, 0.9)
+    eim = resim(tum.get("EmissiveMasks"), False)
+    if eim:
+        a, b, c, _ = kanallar(ag, eim)
+        guc = matematik(ag, "MAXIMUM", matematik(ag, "MAXIMUM", a, b), c)
+        ag.links.new(renk_karis(ag, on_mu(ag), (1.0, 0.03, 0.015), (0.80, 0.93, 1.0)), bsdf.inputs["Emission Color"])
+        ag.links.new(matematik(ag, "MULTIPLY", guc, 9.0), bsdf.inputs["Emission Strength"])
+
+
+def ic_malzeme(ag, bsdf, tum):
+    im = resim(tum.get("BaseColor") or tum.get("PM_Diffuse"), True)
+    if im:
+        ag.links.new(dokunode(ag, im).outputs["Color"], bsdf.inputs["Base Color"])
+    paket = resim(tum.get("InteriorTextures"), False)
+    if paket:
+        metal, puruz, _, _ = kanallar(ag, paket)
+        ag.links.new(puruz, bsdf.inputs["Roughness"])
+        ag.links.new(metal, bsdf.inputs["Metallic"])
+    nim = resim(tum.get("Normal") or tum.get("PM_Normals"), False)
+    if nim:
+        normal_bagla(ag, bsdf, nim, 0.8)
+
+
+def cikartma_malzeme(ag, bsdf, tum):
+    im = resim(tum.get("Albedo") or tum.get("PM_Diffuse"), True)
+    if im:
+        t = dokunode(ag, im)
+        ag.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+        ag.links.new(matematik(ag, "GREATER_THAN", t.outputs["Alpha"], 0.4), bsdf.inputs["Alpha"])
+    bsdf.inputs["Roughness"].default_value = 0.35
+
+
+def mercek_malzeme(ag, m):
+    cik = next(n for n in ag.nodes if n.type == "OUTPUT_MATERIAL")
+    seffaf = ag.nodes.new("ShaderNodeBsdfTransparent")
+    ag.links.new(renk_karis(ag, on_mu(ag), (0.62, 0.02, 0.015), (0.93, 0.95, 0.97)), seffaf.inputs[0])
+    parlak = ag.nodes.new("ShaderNodeBsdfAnisotropic")
+    parlak.inputs["Roughness"].default_value = 0.02
+    fr = ag.nodes.new("ShaderNodeFresnel")
+    fr.inputs[0].default_value = 1.5
+    kar = ag.nodes.new("ShaderNodeMixShader")
+    ag.links.new(fr.outputs[0], kar.inputs[0])
+    ag.links.new(seffaf.outputs[0], kar.inputs[1])
+    ag.links.new(parlak.outputs[0], kar.inputs[2])
+    ag.links.new(kar.outputs[0], cik.inputs[0])
+
+
+def jant_malzeme(ag, bsdf, j, tum):
+    oz = ag.nodes.new("ShaderNodeAttribute")
+    oz.attribute_name = "lastik"
+    lastik = oz.outputs["Fac"]
+    renk, puruz, metal = param_renk(j, "Rim_ColorBase", [0.5, 0.5, 0.5]), sayi(j, "Rim_RoughnessBase", 0.3), sayi(j, "Rim_MetallicBase", 1.0)
+    mim = resim(tum.get("Rim_MaskRGBA"), False)
+    if mim:
+        for harf_, k in zip("ABC", kanallar(ag, mim)):
+            pbr = param_renk(j, f"Rim_Color{harf_}_PBR", [0, 0.4, 1])
+            renk = renk_karis(ag, k, renk, param_renk(j, f"Rim_Color{harf_}", [0, 0, 0]))
+            puruz = sayi_karis(ag, k, puruz, pbr[1])
+            metal = sayi_karis(ag, k, metal, pbr[2])
+    renk = renk_karis(ag, lastik, renk, param_renk(j, "Tire_ColorBase", [0.02, 0.02, 0.02]))
+    ag.links.new(renk, bsdf.inputs["Base Color"])
+    ag.links.new(sayi_karis(ag, lastik, puruz, sayi(j, "Tire_RoughnessBase", 0.7)), bsdf.inputs["Roughness"])
+    ag.links.new(sayi_karis(ag, lastik, metal, sayi(j, "Tire_MetallicBase", 0.0)), bsdf.inputs["Metallic"])
+    a, b = resim(tum.get("Rim_Normal"), False), resim(tum.get("Tire_Normal"), False)
+    if a and b:
+        normal_bagla(ag, bsdf, a, 1.0, renk_karis(ag, lastik, dokunode(ag, a).outputs["Color"], dokunode(ag, b).outputs["Color"]))
+    elif a or b:
+        normal_bagla(ag, bsdf, a or b, 1.0)
+
+
+def sayi_karis(ag, oran, a, b):
+    n = ag.nodes.new("ShaderNodeMix")
+    n.data_type = "FLOAT"
+    for soket, x in ((n.inputs[0], oran), (n.inputs[2], a), (n.inputs[3], b)):
+        if isinstance(x, (int, float)):
+            soket.default_value = x
+        else:
+            ag.links.new(x, soket)
+    return n.outputs[0]
+
+
+def lastik_ayir(ag):
+    n = len(ag.vertices)
+    co = np.empty(n * 3)
+    ag.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    r = np.hypot(co[:, 0], co[:, 2])
+    r /= max(r.max(), 1e-6)
+    w, yol = np.clip((r - 0.74) / 0.02, 0, 1), "yarıçap"
+    if len(ag.color_attributes):
+        ca = ag.color_attributes[0]
+        v = np.empty(len(ca.data) * 4)
+        ca.data.foreach_get("color", v)
+        v = v.reshape(-1, 4)
+        if ca.domain == "CORNER":
+            ix = np.empty(len(ag.loops), dtype=np.int64)
+            ag.loops.foreach_get("vertex_index", ix)
+            t = np.zeros((n, 4))
+            t[ix] = v
+            v = t
+        for k in range(4):
+            if v[:, k].std() > 0.15:
+                c = np.corrcoef(v[:, k], r)[0, 1]
+                if abs(c) > 0.3:
+                    w, yol = (v[:, k] if c > 0 else 1 - v[:, k]), f"köşe rengi {'RGBA'[k]} {c:.2f}"
+                    break
+    oz = ag.attributes.new("lastik", "FLOAT", "POINT")
+    oz.data.foreach_set("value", w.astype(np.float32))
+    return yol, float(w.mean())
 
 
 def arac_malzeme(yol, yuva, bilgi, boya, teker, depo):
@@ -292,95 +539,42 @@ def arac_malzeme(yol, yuva, bilgi, boya, teker, depo):
     ad = f"{j.get('ad') or ''} {yuva}".strip()
     m, ag, bsdf = yeni_malzeme(("teker_" if teker else "arac_") + (j.get("ad") or yuva or "bos")[:44])
     depo[anahtar] = m
-    doku = dict(j.get("doku") or {})
     tum = j.get("tum_dokular") or {}
-    if not doku.get("renk"):
-        aday = [v for k, v in tum.items() if re.search(r"diff|base|color|albedo", k, re.I) and not re.search(r"norm|mask|emis|spec", k, re.I)]
-        if aday:
-            doku["renk"] = aday[0]
-    if not doku.get("normal"):
-        aday = [v for k, v in tum.items() if re.search(r"norm", k, re.I)]
-        if aday:
-            doku["normal"] = aday[0]
-    if not doku.get("paket"):
-        for k, v in tum.items():
-            if re.search(r"orm|mro|mask|spec|sr[om]", k, re.I):
-                doku["paket"], doku["paket_ad"] = v, "ORM" if re.search("orm|mask", k, re.I) else "MRO" if re.search("mro", k, re.I) else "SpecularMasks"
-                break
-    cam = re.search(r"glass|window|windshield|windscreen", ad, re.I) and not teker
-    lamba = re.search(r"light|lamp|lens|emissive|led", ad, re.I) and not teker
-    im = resim(doku.get("renk"), True)
-    nim = resim(doku.get("normal"), False)
-    if cam:
+    if teker and ("Rim_Normal" in tum or "Rim_MaskRGBA" in tum):
+        tur = "jant"
+        jant_malzeme(ag, bsdf, j, tum)
+    elif not teker and "ChassisTextures" in tum:
+        tur = "şase"
+        sase_malzeme(ag, bsdf, j, tum)
+    elif not teker and ("SkinBaseColor" in tum or "BodyTextures" in tum):
+        tur = "boya"
+        boya_malzeme(ag, bsdf, j, boya)
+    elif "InteriorTextures" in tum:
+        tur = "iç"
+        ic_malzeme(ag, bsdf, tum)
+    elif re.search(r"lens", ad, re.I) or "ThinTranslucent" in (j.get("golge") or ""):
+        tur = "mercek"
+        mercek_malzeme(ag, m)
+    elif re.search(r"glass|window|windshield", ad, re.I):
+        tur = "cam"
         bsdf.inputs["Base Color"].default_value = (0.006, 0.008, 0.011, 1)
         bsdf.inputs["Roughness"].default_value = 0.025
         bsdf.inputs["Specular IOR Level"].default_value = 0.7
-        yaz(f"  {ad}: cam")
-        return m
-    taban = dokunode(ag, im).outputs["Color"] if im else None
-    puruz, metal = paket_bagla(ag, bsdf, doku)
-    if nim:
-        normal_bagla(ag, bsdf, nim, 0.9)
-    if lamba:
-        if taban:
-            ag.links.new(taban, bsdf.inputs["Base Color"])
-        bsdf.inputs["Coat Weight"].default_value = 1.0
-        bsdf.inputs["Coat Roughness"].default_value = 0.02
-        eim = resim(doku.get("isik"), True)
-        kaynak = dokunode(ag, eim).outputs["Color"] if eim else taban
-        if kaynak:
-            ag.links.new(kaynak, bsdf.inputs["Emission Color"])
-        bsdf.inputs["Emission Strength"].default_value = 2.2
-        yaz(f"  {ad}: lamba")
-        return m
-    if teker:
-        if taban:
-            ag.links.new(taban, bsdf.inputs["Base Color"])
-        else:
-            bsdf.inputs["Base Color"].default_value = (0.03, 0.03, 0.033, 1)
-        yaz(f"  {ad}: teker, renk dokusu {'var' if im else 'yok'}")
-        return m
-    if boya is None:
-        if taban:
-            ag.links.new(taban, bsdf.inputs["Base Color"])
-        maske = 0.0
-    elif taban is None:
-        bsdf.inputs["Base Color"].default_value = (*boya, 1)
-        maske = 1.0
+    elif "Masked" in (j.get("karisim") or ""):
+        tur = "çıkartma"
+        cikartma_malzeme(ag, bsdf, tum)
     else:
-        hsv = ag.nodes.new("ShaderNodeSeparateColor")
-        hsv.mode = "HSV"
-        ag.links.new(taban, hsv.inputs[0])
-        oran, ort = boyali_oran(im)
-        if oran >= 0.08:
-            maske = matematik(ag, "MULTIPLY", aralik(ag, hsv.outputs[2], 0.12, 0.34), aralik(ag, hsv.outputs[1], 0.22, 0.42, ters=True))
-        else:
-            maske = aralik(ag, hsv.outputs[2], 0.02, 0.07)
-        parlak = matematik(ag, "MULTIPLY_ADD", hsv.outputs[2], 0.35, 0.65)
-        boyali = renk_karis(ag, 1.0, boya, (1, 1, 1), "MULTIPLY")
-        kn = boyali.node
-        gri = ag.nodes.new("ShaderNodeCombineColor")
-        for i in range(3):
-            ag.links.new(parlak, gri.inputs[i])
-        ag.links.new(gri.outputs[0], kn.inputs[7])
-        ag.links.new(renk_karis(ag, maske, taban, boyali), bsdf.inputs["Base Color"])
-        yaz(f"  {ad}: boya maskesi, açık alan %{oran * 100:.0f}, ortalama parlaklık {ort:.2f}")
-    for soket, kaynak, hedef in (("Roughness", puruz, 0.3), ("Metallic", metal, 0.45)):
-        varsay = kaynak if kaynak is not None else (0.45 if soket == "Roughness" else 0.0)
-        n = ag.nodes.new("ShaderNodeMix")
-        n.data_type = "FLOAT"
-        for s, x in ((n.inputs[0], maske), (n.inputs[2], varsay), (n.inputs[3], hedef)):
-            if isinstance(x, (int, float)):
-                s.default_value = x
-            else:
-                ag.links.new(x, s)
-        ag.links.new(n.outputs[0], bsdf.inputs[soket])
-    if isinstance(maske, float):
-        bsdf.inputs["Coat Weight"].default_value = maske
-    else:
-        ag.links.new(maske, bsdf.inputs["Coat Weight"])
-    bsdf.inputs["Coat Roughness"].default_value = 0.035
-    bsdf.inputs["Coat IOR"].default_value = 1.6
+        tur = "düz"
+        doku = j.get("doku") or {}
+        im, nim = resim(doku.get("renk"), True), resim(doku.get("normal"), False)
+        if im:
+            ag.links.new(dokunode(ag, im).outputs["Color"], bsdf.inputs["Base Color"])
+        elif boya and re.search("body|paint", ad, re.I):
+            boya_malzeme(ag, bsdf, j, boya)
+        paket_bagla(ag, bsdf, doku)
+        if nim:
+            normal_bagla(ag, bsdf, nim, 0.9)
+    yaz(f"  {ad}: {tur}")
     return m
 
 
@@ -398,13 +592,13 @@ def matris(t):
     return m
 
 
-def harita_kur(veri, kol_z, kol_e):
+def harita_kur(veri, kol_z, kol_e, kol_u):
     h = veri.get("harita")
     if not h:
         return False
     depo, bilgi = {}, h["malzemeler"]
-    arazi_m = arazi_malzeme()
-    arazi_m.use_fake_user = True
+    arazi_m, vista_m = arazi_malzeme(True), vista_malzeme()
+    arazi_m.use_fake_user = vista_m.use_fake_user = True
     ornek = {}
     sayac = 0
     for yol, md in h["modeller"].items():
@@ -439,7 +633,9 @@ def harita_kur(veri, kol_z, kol_e):
                 if n is not None and n < len(k["u"]) and k["u"][n]:
                     o.material_slots[i].link = "OBJECT"
                     o.material_slots[i].material = harita_malzeme(k["u"][n], bilgi, depo)
-    arazi = 0
+    karli = any("snow" in a.lower() for a in (h.get("arazi_bilgi") or {}).get("anahtar") or []) or sum("_Snow" in k["m"] for k in h["kopyalar"]) > 20
+    yaz(f"bölge karlı mı: {'evet' if karli else 'hayır'}")
+    arazi_kur(h.get("arazi") or [], kol_z, arazi_m, karli)
     for p in h["ozel"]:
         try:
             yeni = glb(p["dosya"])
@@ -449,17 +645,17 @@ def harita_kur(veri, kol_z, kol_e):
         for o in [x for x in yeni if x.type == "MESH"]:
             ag = o.data
             for i, m in enumerate(list(ag.materials)):
-                if p["tur"] == "arazi":
-                    ag.materials[i] = arazi_m
+                if p["tur"] == "vista":
+                    ag.materials[i] = vista_m
                 else:
                     n = yuva_bul(m.name if m else "", p["yuvalar"], i)
                     ag.materials[i] = harita_malzeme(p["yuvalar"][n]["malzeme"] if n is not None else "", bilgi, depo)
             y = bpy.data.objects.new(p["tur"], ag)
-            kol_z.objects.link(y)
+            (kol_u if p["tur"] == "vista" else kol_z).objects.link(y)
             y.matrix_world = matris(p["t"])
-            arazi += p["tur"] == "arazi"
         for o in yeni:
             bpy.data.objects.remove(o)
+    arazi = len(h.get("arazi") or [])
     yaz(f"harita kuruldu: {len(kol_e.objects)} nesne, {arazi} arazi, {len(depo)} malzeme")
     return arazi > 0
 
@@ -601,6 +797,7 @@ def arac_kur(veri, kol):
                 o.data.materials[i] = arac_malzeme(y["malzeme"], y["yuva"], bilgi, None, True, depo)
             o.data.transform(d @ o.matrix_world)
             o.data.use_fake_user = True
+            yaz("  lastik ayrımı: %s, oran %.2f" % lastik_ayir(o.data))
             tek.append(o.data)
         tv = np.concatenate([np.array([x.co for x in a.vertices]) for a in tek])
         r = float(max(tv[:, 0].max() - tv[:, 0].min(), tv[:, 2].max() - tv[:, 2].min()) / 2)
@@ -794,7 +991,7 @@ def cim_sac(zemin, poz, kol):
     c, s = np.cos(poz["yon"][i]), np.sin(poz["yon"][i])
     x, y = poz["x"][i] + c * il - s * uz, poz["y"][i] + s * il + c * uz
     dg = bpy.context.evaluated_depsgraph_get()
-    sayi = 0
+    adet, cimli = 0, {}
     ters = {}
     for j in range(n):
         ix, iy = round(x[j] + zemin.yaricap), round(y[j] + zemin.yaricap)
@@ -807,14 +1004,21 @@ def cim_sac(zemin, poz, kol):
             t = nes.matrix_world.inverted()
             ters[nes.name] = (nes.evaluated_get(dg), t, t.to_3x3() @ Vector((0, 0, -1)), nes.matrix_world, nes.matrix_world.to_3x3().inverted().transposed())
         oe, t, yon, m, nm = ters[nes.name]
-        ok, yer, nor, _ = oe.ray_cast(t @ Vector((x[j], y[j], zemin.h[iy, ix] + 6)), yon)
+        ok, yer, nor, yuz = oe.ray_cast(t @ Vector((x[j], y[j], zemin.h[iy, ix] + 6)), yon)
         if not ok or abs((nm @ nor).normalized().z) < 0.82:
             continue
+        if nes.name.startswith("arazi"):
+            if nes.data.name not in cimli:
+                d = np.empty(len(nes.data.vertices), dtype=np.float32)
+                nes.data.attributes["cim"].data.foreach_get("value", d)
+                cimli[nes.data.name] = d
+            if cimli[nes.data.name][nes.data.polygons[yuz].vertices[0]] < 0.5:
+                continue
         o = bpy.data.objects.new("c", aglar[j % 3])
         kol.objects.link(o)
         o.matrix_world = Matrix.Translation(m @ yer) @ Matrix.Rotation(rng.uniform(0, 6.283), 4, "Z") @ Matrix.Scale(rng.uniform(0.7, 1.5), 4)
-        sayi += 1
-    yaz(f"çim: {sayi} öbek")
+        adet += 1
+    yaz(f"çim: {adet} öbek")
 
 
 def isikli(ad, renk, guc):
@@ -1076,10 +1280,10 @@ def kur():
     if veri.get("hata"):
         raise RuntimeError(veri["hata"])
     kol_z, kol_e = koleksiyon("zemin"), koleksiyon("esya")
-    kol_a, kol_v, kol_c = koleksiyon("arac_kol"), koleksiyon("efekt"), koleksiyon("cim")
+    kol_u, kol_a, kol_v, kol_c = koleksiyon("uzak"), koleksiyon("arac_kol"), koleksiyon("efekt"), koleksiyon("cim")
     tamam = False
     try:
-        tamam = harita_kur(veri, kol_z, kol_e)
+        tamam = harita_kur(veri, kol_z, kol_e, kol_u)
     except Exception as e:
         yaz(f"harita kurulamadı: {e!r}")
     if not tamam:
@@ -1123,17 +1327,34 @@ def tek_kare(kare, dosya):
     return time.time() - t
 
 
+def ozet(kare, ad):
+    im = bpy.data.images.load(os.path.join(CIKTI, "kare", f"{kare:04d}_{ad}.jpg"))
+    w, h = im.size
+    v = np.empty(w * h * 4, dtype=np.float32)
+    im.pixels.foreach_get(v)
+    v = v.reshape(h, w, 4)[::-1, :, :3]
+    g = [" ".join("%02x%02x%02x" % tuple(int(255 * x) for x in v[a * h // 6:(a + 1) * h // 6, b * w // 4:(b + 1) * w // 4].mean((0, 1))) for b in range(4)) for a in range(6)]
+    bpy.data.images.remove(im)
+    return "\n      " + "\n      ".join(g)
+
+
 def test():
     os.makedirs(os.path.join(CIKTI, "kare"), exist_ok=True)
     os.makedirs(os.path.join(CIKTI, "on"), exist_ok=True)
-    render_ayar(1080, 1920, int(os.environ.get("ORNEK", "24")))
+    hizli = os.environ.get("HIZLI") == "1"
+    if hizli:
+        render_ayar(360, 640, 8)
+    else:
+        render_ayar(1080, 1920, int(os.environ.get("ORNEK", "24")))
     sureler = []
     for ad, b0, b1 in kg.PLANLAR:
         oran = 0.72 if ad in ("kod", "final") else 0.55
         kare = int(kg.vurus_kare(b0 + (b1 - b0) * oran)) + 1
         sn = tek_kare(kare, os.path.join(CIKTI, "kare", f"{kare:04d}_{ad}.jpg"))
         sureler.append(sn)
-        yaz(f"kare {kare} {ad}: {sn:.1f} sn")
+        yaz(f"kare {kare} {ad}: {sn:.1f} sn{ozet(kare, ad) if hizli else ''}")
+    if hizli:
+        return
     ort = float(np.mean(sureler[1:]))
     makine = int(os.environ.get("MAKINE", "20"))
     yaz(f"ortalama {ort:.1f} sn/kare • tam video tahmini {ort * kg.KARE / makine / 60:.0f} dk ({makine} makine)")
