@@ -93,6 +93,16 @@ ${ozet}" -F "a=@onizleme.mp4"
     rapor_yap
     gonder -F "a=@rapor.zip"
     ;;
+  at_profil)
+    ek=()
+    no=0
+    for f in render/banner_680x240.png render/pfp_1024x1024.png render/banner_buyuk.jpg; do
+      if [ -f "$f" ]; then no=$((no + 1)); ek+=(-F "f$no=@$f"); fi
+    done
+    gonder --form-string "content=**${BASLIK}**" "${ek[@]}"
+    rapor_yap
+    gonder -F "a=@rapor.zip"
+    ;;
   hata)
     rapor_yap
     gonder --form-string "content=**Klip hata verdi**

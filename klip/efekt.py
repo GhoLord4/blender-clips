@@ -176,6 +176,36 @@ def resim_isle(d, cikti):
     cv2.imwrite(cikti, (np.clip(im, 0, 1) * 255 + 0.5).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 96])
 
 
+def profil_isle(ad, klasor="render"):
+    im = cv2.imread(f"{klasor}/{ad}.png", cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535
+    h, w = im.shape[:2]
+    pus = cv2.imread(f"{klasor}/{ad}_pus.png", cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535
+    pus = np.clip(pus[..., 1] if pus.ndim == 3 else pus, 0, 1)
+    kucuk = cv2.resize(im, (w // 4, h // 4), interpolation=cv2.INTER_AREA)
+    sis = cv2.resize(cv2.GaussianBlur(kucuk, (0, 0), h / 52), (w, h), interpolation=cv2.INTER_CUBIC) * 0.92 + np.array([0.105, 0.045, 0.060], np.float32)
+    a = (0.50 * pus ** 0.8)[..., None]
+    im = im * (1 - a) + sis * a
+    isik = np.clip((kucuk - 0.70) / 0.30, 0, 1) * kucuk
+    top = sum(cv2.GaussianBlur(isik, (0, 0), h / 4 * s) * g for s, g in ((0.006, 0.26), (0.022, 0.22), (0.075, 0.17)))
+    im = 1 - (1 - np.clip(im, 0, 1)) * (1 - np.clip(cv2.resize(top, (w, h), interpolation=cv2.INTER_CUBIC), 0, 1))
+    gri = (im @ np.array([0.114, 0.587, 0.299], np.float32))[..., None]
+    im = gri + (im - gri) * 1.10
+    im = np.clip(im + np.array([0.012, 0.0, 0.004], np.float32) * (1 - gri) ** 3, 0, 1)
+    im = im * 0.70 + im * im * (3 - 2 * im) * 0.30
+    x, y = np.meshgrid(np.linspace(-1, 1, w, dtype=np.float32), np.linspace(-1, 1, h, dtype=np.float32))
+    r = np.clip((np.hypot(x * 0.80, y * 0.62) - 0.50) / 0.62, 0, 1)
+    im *= (1 - 0.30 * r * r)[..., None]
+    tane = cv2.GaussianBlur(np.random.default_rng(4).normal(0, 1, (h, w)).astype(np.float32), (0, 0), 0.8)
+    im = np.clip(im + (tane * 0.012)[..., None] * (0.4 + 0.6 * (1 - gri)), 0, 1)
+    olcu = (680, 240) if ad == "banner" else (1024, 1024)
+    son = cv2.resize(im, olcu, interpolation=cv2.INTER_AREA)
+    k = 0.45 if ad == "banner" else 0.25
+    son = np.clip(son * (1 + k) - cv2.GaussianBlur(son, (0, 0), 0.8) * k, 0, 1)
+    cv2.imwrite(f"{klasor}/{ad}_{olcu[0]}x{olcu[1]}.png", (son * 255 + 0.5).astype(np.uint8))
+    if ad == "banner":
+        cv2.imwrite(f"{klasor}/banner_buyuk.jpg", (im * 255 + 0.5).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 95])
+
+
 def dosya_isle(a):
     d, cikti, etiket = a
     e = cv2.imread(etiket, cv2.IMREAD_UNCHANGED) if etiket and os.path.exists(etiket) else None
@@ -190,6 +220,10 @@ if __name__ == "__main__":
     elif sys.argv[1] == "resim":
         for d in sorted(glob.glob(sys.argv[2])):
             resim_isle(d, os.path.splitext(d)[0] + ".jpg")
+    elif sys.argv[1] == "profil":
+        for ad in ("banner", "pfp"):
+            if os.path.exists(f"render/{ad}.png"):
+                profil_isle(ad)
     else:
         desen, cikti = sys.argv[1], sys.argv[2]
         etiket = sys.argv[3] if len(sys.argv) > 3 else ""

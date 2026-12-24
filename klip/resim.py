@@ -241,4 +241,5 @@ def ana():
         f.write("\n".join(notlar))
 
 
-ana()
+if __name__ == "__main__":
+    ana()
