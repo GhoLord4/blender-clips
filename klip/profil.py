@@ -942,6 +942,11 @@ def ana():
         for o in lamba:
             bpy.data.objects.remove(o)
         anahtar = kisi_isik(kol, *q["insan"][:2], ad == "pfp")
+        hedefler = bpy.data.collections.new("isik_alan")
+        for o in insan + kazma:
+            hedefler.objects.link(o)
+        for o in anahtar:
+            o.light_linking.receiver_collection = hedefler
         lamba = farlar(kol, ((mac, q["mac"]), (san, q["san"]))) + anahtar
         s.render.resolution_x, s.render.resolution_y = q["boyut"]
         x, y = q["insan"][:2]
